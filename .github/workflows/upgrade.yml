@@ -1,0 +1,82 @@
+name: Verify Windows online upgrades
+
+on:
+  workflow_dispatch:
+    inputs:
+      from_version:
+        description: Previous stable version, without the v prefix
+        type: string
+        default: '0.1.0'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  upgrades:
+    name: Test NSIS and portable updates from a stable release
+    if: github.repository == 'whoarei/streaming-tools'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      STREAMDESK_FROM_VERSION: ${{ inputs.from_version }}
+      RUSTUP_TOOLCHAIN: '1.95.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Prepare isolated hosted runner
+        env:
+          STREAMDESK_HOST_KIND: ${{ runner.environment }}
+        run: |
+          if ($env:STREAMDESK_HOST_KIND -ne 'github-hosted') { throw 'Hosted runner required' }
+          "STREAMDESK_HOST_KIND=$env:STREAMDESK_HOST_KIND" >> $env:GITHUB_ENV
+          if ($env:STREAMDESK_FROM_VERSION -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid source version' }
+          npm ci --no-fund --no-audit
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked --manifest-path scripts/verify-update/Cargo.toml --target-dir artifacts/verify-cli
+      - name: Download the public releases for comparison
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $to = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name
+          if ($latest -ne "v$to" -or [version]$env:STREAMDESK_FROM_VERSION -ge [version]$to) { throw 'Expected a previous version and a published current version' }
+          foreach ($v in @($env:STREAMDESK_FROM_VERSION, $to)) {
+            gh release download "v$v" -R $env:GITHUB_REPOSITORY -p latest.json -p "StreamDesk-$v-win-x64*" -D "artifacts/v$v"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Verify both releases against the trusted current public key
+        id: verify
+        run: |
+          $config = Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json
+          $verifier = (Resolve-Path artifacts/verify-cli/debug/verify-streamdesk-update.exe).Path
+          foreach ($v in @($env:STREAMDESK_FROM_VERSION, $config.version)) {
+            $dir = (Resolve-Path "artifacts/v$v").Path
+            $config.version = $v
+            New-Item -ItemType Directory -Path "$dir/src-tauri" -Force | Out-Null
+            $config | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath "$dir/src-tauri/tauri.conf.json" -Encoding utf8NoBOM
+            Push-Location -LiteralPath $dir
+            try {
+              & $verifier $dir
+              if ($LASTEXITCODE) { throw 'Signature check failed' }
+            } finally { Pop-Location }
+          }
+      - name: Install, update, verify and play the NSIS release
+        run: ./tests/released-upgrade.ps1 -Channel installer
+      - name: Extract, update, verify and play the portable release
+        if: success() || (failure() && steps.verify.outcome == 'success')
+        run: ./tests/released-upgrade.ps1 -Channel portable
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: upgrade-evidence
+          path: artifacts/upgrade-*/*.png
+          if-no-files-found: ignore
+          retention-days: 7
