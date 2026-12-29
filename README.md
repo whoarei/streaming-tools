@@ -8,9 +8,11 @@
 
 [![CI](https://github.com/whoarei/streaming-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/whoarei/streaming-tools/actions/workflows/ci.yml)　[下载最新版本](https://github.com/whoarei/streaming-tools/releases/latest)　[版本记录](CHANGELOG.md)
 
+0.1.2 修复了高码率视频在 SRT 连接上提前断流的问题。已有正式版的用户可在窗口顶部点击「检查更新」，安装前先停止推流。详见 [SRT 长测与在线升级记录](docs/SRT与升级验证.md)。
+
 ## 直接使用
 
-1. 从 `release/StreamDesk-0.1.1-win-x64` 打开 `StreamDesk.exe`。移动到别的电脑时，可复制整个目录或完整解压同名 ZIP。也可运行 `StreamDesk-0.1.1-win-x64-setup.exe` 安装到当前用户。
+1. 从 `release/StreamDesk-0.1.2-win-x64` 打开 `StreamDesk.exe`。移动到别的电脑时，可复制整个目录或完整解压同名 ZIP。也可运行 `StreamDesk-0.1.2-win-x64-setup.exe` 安装到当前用户。
 2. 第一次用内置的 12 秒无声示例，点右上角「开始推流」。点 WebRTC 行的「播放」验证画面。
 3. 停止后选自己的视频或拖进窗口。保持五个协议同时开启，只需在接收端更换粘贴的地址。可以逐条复制、复制全部或选「仅 RTSP」。
 4. 要调整参数，先选好协议、流名称和画质，运行中点「应用并重启」。视频从头播放，接收端可能需要重连。关闭主窗口会停止服务。
@@ -51,7 +53,7 @@
 
 ## 源码与构建
 
-本目录是独立的 npm 项目与 Rust 工作区。开发者在本目录使用 Node.js 24、Rust 1.95 MSVC 和 Visual Studio C++ 构建工具。首次构建会获取锁定版本的依赖与媒体组件。
+本目录是独立的 npm 项目与 Rust 工作区。开发者在本目录使用 Node.js 24、Rust 1.95 MSVC、Visual Studio C++ 构建工具和 Go。媒体服务按 Go 1.27.5 编译，版本由构建脚本指定。首次构建会获取锁定版本的依赖与媒体组件。
 
 ```powershell
 npm ci

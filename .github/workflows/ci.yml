@@ -85,7 +85,7 @@ jobs:
           key: windows-2022-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('src-tauri/Cargo.lock') }}
       - name: Install locked frontend dependencies
         run: npm ci --no-fund --no-audit
-      - name: Prepare verified media tools and offline help
+      - name: Compile and verify the media server, test SRT queue and prepare resources
         run: npm run resources
       - name: Build frontend
         run: npm run build
@@ -129,6 +129,9 @@ jobs:
       - name: Exercise 16 consecutive protocol changes
         if: github.event_name != 'pull_request'
         run: npm run test:switching
+      - name: Check simultaneous SRT readers across large keyframes
+        if: github.event_name != 'pull_request'
+        run: npm run test:srt
       - name: Verify clean build
         run: git diff --exit-code
       - name: Stage release assets

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { createReadStream, existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, copyFile, rename, rm, writeFile, cp, readdir } from 'node:fs/promises'
+import { archive, digest } from './archives.mjs'
+import { serverAssets } from './media-server/build.mjs'
+import { mkdir, mkdtemp, readFile, copyFile, rm, writeFile, cp, readdir } from 'node:fs/promises'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -42,32 +42,20 @@ const sourceFiles = [
   'src-tauri/src',
 ]
 const sources = [
-  [
-    'ffmpeg-945159fc5b',
-    'FFmpeg/FFmpeg',
-    '945159fc5ba05803b630b64bfe62ace6d50b85ad',
-    '5c7e577c1b820fb0f7f22354878e540cd08a025125b893e55bfc8d4dc200647a',
-  ],
-  [
-    'ffmpeg-builds-20261130',
-    'FFmpeg-Builds/FFmpeg-Builds',
-    'refs/tags/autobuild-2026-11-30-12-45',
-    'f2bf130cc0238b78bf3ac4860169a3b9d6274ae300d119ededed3cbb897c2f6d',
-  ],
-  [
-    'mediamtx-v1.23.0',
-    'bluenviron/mediamtx',
-    'refs/tags/v1.23.0',
-    'acaf06c3cbf67f4b388c047f4a77233de4f09cb65891e386a6b430a03688efa1',
-  ],
+  {
+    file: 'ffmpeg-945159fc5b.tar.gz',
+    url: 'https://codeload.github.com/FFmpeg/FFmpeg/tar.gz/945159fc5ba05803b630b64bfe62ace6d50b85ad',
+    sha256: '5c7e577c1b820fb0f7f22354878e540cd08a025125b893e55bfc8d4dc200647a',
+  },
+  {
+    file: 'ffmpeg-builds-20261130.tar.gz',
+    url: 'https://codeload.github.com/FFmpeg-Builds/FFmpeg-Builds/tar.gz/refs/tags/autobuild-2026-11-30-12-45',
+    sha256: 'f2bf130cc0238b78bf3ac4860169a3b9d6274ae300d119ededed3cbb897c2f6d',
+  },
+  ...serverAssets,
 ]
 const tool = (program, args) =>
   execFileSync(program, args, { cwd: root, windowsHide: true, stdio: 'inherit' })
-async function digest(path) {
-  const hash = createHash('sha256')
-  for await (const part of createReadStream(path)) hash.update(part)
-  return hash.digest('hex')
-}
 async function sums(dir, names) {
   const values = []
   for (const name of names) values.push((await digest(join(dir, name))) + '  ' + name)
@@ -141,40 +129,14 @@ try {
   }
   const upstream = join(source, 'upstream')
   await mkdir(upstream)
-  for (const [name, repo, ref, expected] of sources) {
-    console.log('Verifying upstream archive', name)
-    const file = name + '.tar.gz'
-    const archive = join(cache, file)
-    if (!existsSync(archive)) {
-      const bundled = join(root, 'upstream', file)
-      if (existsSync(bundled)) await copyFile(bundled, archive)
-      else {
-        tool('curl.exe', [
-          '--fail',
-          '--location',
-          '--show-error',
-          '--silent',
-          '--retry',
-          '3',
-          '--max-time',
-          '300',
-          '--proto',
-          '=https',
-          '--output',
-          archive + '.download',
-          'https://codeload.github.com/' + repo + '/tar.gz/' + ref,
-        ])
-        if ((await digest(archive + '.download')) !== expected) throw Error('源码下载校验失败 ' + file)
-        await rename(archive + '.download', archive)
-      }
-    }
-    if ((await digest(archive)) !== expected) throw Error('第三方源码归档校验失败 ' + file)
-    await copyFile(archive, join(upstream, file))
+  for (const item of sources) {
+    console.log('Verifying upstream archive', item.file)
+    await copyFile(await archive(item), join(upstream, item.file))
   }
   await cp(join(resources, 'licenses'), join(upstream, 'licenses'), { recursive: true })
   await sums(
     upstream,
-    sources.map(([name]) => name + '.tar.gz'),
+    sources.map((item) => item.file),
   )
   await zip(stage, base + '-source', join(stage, files[2]))
   for (const file of sourceOnly ? [files[2]] : files)

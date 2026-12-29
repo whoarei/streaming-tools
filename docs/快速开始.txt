@@ -1,4 +1,4 @@
-流光推流台 StreamDesk 0.1.1  |  Windows x64
+流光推流台 StreamDesk 0.1.2  |  Windows x64
 
 1. 完整解压后打开 StreamDesk.exe，保留同目录的 resources 文件夹。
 2. 首次可直接点击右上角的“开始推流”，内置的是 12 秒无声循环示例。
