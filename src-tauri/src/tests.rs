@@ -1,10 +1,97 @@
 use super::*;
+use crate::encoding::Engine;
 use crate::media::Plan;
-use crate::settings::{Protocol::*, Quality};
+use crate::monitor::PreviewMode;
+use crate::settings::{Acceleration, Protocol::*, Quality};
 use std::net::{Ipv4Addr, TcpListener, UdpSocket};
 
 fn controller() -> Controller {
     Controller::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources"))
+}
+
+#[test]
+fn acceleration_keeps_the_original_stream_if_compatible() {
+    let mut c = controller();
+    let mut m = c.select(None).unwrap();
+    let mut s = Settings::default();
+    let copy = Plan::new(&m, &s);
+    assert_eq!(
+        Engine::candidates(&m, &copy, Acceleration::Nvidia),
+        vec![Engine::Copy]
+    );
+    m.width = 3840;
+    m.height = 2160;
+    m.fps = 60000. / 1001.;
+    m.video = "hevc".into();
+    m.pixels = "yuv420p10le".into();
+    m.hdr = true;
+    m.audio = Some("AAC".into());
+    let plan = Plan::new(&m, &s);
+    assert!(!plan.copy && plan.aac && plan.opus);
+    assert_eq!(plan.bitrate, Some(40000));
+    assert_eq!((plan.width, plan.height, plan.fps), (3840, 2160, m.fps));
+    let engines = Engine::candidates(&m, &plan, Acceleration::Auto);
+    assert_eq!(
+        engines,
+        vec![Engine::Qsv, Engine::VulkanNvenc, Engine::Nvenc, Engine::Cpu]
+    );
+    assert_eq!(
+        Engine::candidates(&m, &plan, Acceleration::Cpu),
+        vec![Engine::Cpu]
+    );
+    assert_eq!(
+        PreviewMode::order(&plan, Acceleration::Cpu),
+        vec![PreviewMode::Keyframes]
+    );
+    s.enabled = vec![Rtsp, Srt];
+    let direct = Plan::new(&m, &s);
+    assert!(direct.copy && direct.bitrate.is_none());
+    assert_eq!(
+        Engine::candidates(&m, &direct, Acceleration::Auto),
+        vec![Engine::Copy]
+    );
+    s.quality = Quality::P720;
+    let lower = Plan::new(&m, &s);
+    assert!(!lower.copy);
+    assert_eq!(
+        (lower.width, lower.height, lower.fps, lower.bitrate),
+        (1280, 720, 30., Some(2500))
+    );
+    m.rotated = true;
+    assert_eq!(
+        Engine::candidates(&m, &lower, Acceleration::Auto),
+        vec![Engine::Cpu]
+    );
+}
+
+#[test]
+fn ffmpeg_quality_options_do_not_leak_into_opus() {
+    let mut c = controller();
+    let mut m = c.select(None).unwrap();
+    m.audio = Some("AAC".into());
+    m.b_frames = true;
+    let s = Settings::default();
+    let mut p = Plan::new(&m, &s);
+    let args = |p: &Plan| {
+        p.publisher(&c.tools, &m, &s, "rtsp://127.0.0.1:8554/test")
+            .unwrap()
+            .get_args()
+            .map(|v| v.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+    };
+    p.engine = Engine::Qsv;
+    let a = args(&p);
+    assert!(a.iter().any(|v| v == "-noautoscale"));
+    assert!(a.iter().any(|v| v == "-global_quality:v"));
+    assert!(!a.iter().any(|v| v == "-global_quality"));
+    assert!(a.windows(2).any(|pair| pair == ["-c:a:1", "libopus"]));
+    p.engine = Engine::Nvenc;
+    assert!(args(&p).iter().any(|v| v.contains("scale_cuda")));
+    p.engine = Engine::Cpu;
+    p.width = 640;
+    p.height = 360;
+    p.fps_cap = Some(15);
+    assert!(args(&p).iter().any(|v| v.starts_with("fps=15,scale=")));
 }
 
 #[test]
@@ -286,7 +373,10 @@ fn real_stream_preview_conflict_restart_and_cleanup() {
             eprintln!("{}", l.message);
         }
     }
-    assert!(frame.unwrap().url.starts_with("data:image/jpeg;base64,"));
+    let frame = frame.unwrap();
+    assert_eq!(frame.packet[..8], frame.seq.to_le_bytes());
+    assert!(frame.packet[8..].starts_with(&[0xff, 0xd8]));
+    assert!(frame.packet.ends_with(&[0xff, 0xd9]));
     s.quality = Quality::P480;
     c.start(s.clone()).unwrap();
     assert_ne!(c.status().id, Some(original));

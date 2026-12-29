@@ -1,6 +1,7 @@
 use crate::{
+    encoding::Engine,
     media::{Media, Plan},
-    monitor::{Frame, Logs, Monitor, Progress, Shared, read_log, read_progress},
+    monitor::{Frame, Logs, Monitor, PreviewMode, Progress, Shared, read_log, read_progress},
     process::{Job, Managed, Tools, open},
     settings::{Protocol, Settings},
 };
@@ -22,6 +23,8 @@ pub struct Session {
     signals: Shared,
     preview_url: String,
     monitor: Option<Monitor>,
+    preview_modes: Vec<PreviewMode>,
+    preview_hdr: bool,
     player: Option<Managed>,
     publisher: Managed,
     server: Managed,
@@ -33,8 +36,43 @@ pub struct Session {
 
 impl Session {
     pub fn launch(tools: &Tools, media: &Media, config: Settings, logs: &Logs) -> Result<Self> {
-        let job = Job::new().context("无法创建媒体进程组。")?;
         let plan = Plan::new(media, &config);
+        let engines = Engine::candidates(media, &plan, config.acceleration);
+        for engine in engines {
+            let mut attempt = plan.clone();
+            attempt.engine = engine;
+            let mut encoder_started = false;
+            match Self::launch_with(
+                tools,
+                media,
+                config.clone(),
+                logs,
+                attempt,
+                &mut encoder_started,
+            ) {
+                Ok(session) => return Ok(session),
+                Err(e) if encoder_started && !matches!(engine, Engine::Cpu | Engine::Copy) => {
+                    logs.append(
+                        "StreamDesk",
+                        "warn",
+                        &format!("{} 启动失败，正在切换下一种编码方式。{e:#}", engine.name()),
+                    );
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        bail!("没有可用的编码方式。")
+    }
+
+    fn launch_with(
+        tools: &Tools,
+        media: &Media,
+        config: Settings,
+        logs: &Logs,
+        plan: Plan,
+        encoder_started: &mut bool,
+    ) -> Result<Self> {
+        let job = Job::new().context("无法创建媒体进程组。")?;
         let ingest = config.ingest()?;
         let password = Uuid::new_v4().simple().to_string();
         let mut file = tempfile::Builder::new()
@@ -102,6 +140,7 @@ impl Session {
         let url = format!("rtsp://publisher:{password}@{suffix}");
         let mut cmd = plan.publisher(tools, media, &config, &url)?;
         let mut publisher = Managed::spawn(&mut cmd, &job)?;
+        *encoder_started = true;
         read_progress(
             publisher.0.stdout.take().context("无法读取编码进度")?,
             signals.clone(),
@@ -135,13 +174,16 @@ impl Session {
             thread::sleep(Duration::from_millis(30));
         }
         logs.info(&format!(
-            "推流已开始 · {} × {} · {} · {} 个协议",
+            "推流已开始 · {} × {} · {} · {} 个协议 · {}",
             plan.width,
             plan.height,
             plan.codec,
-            config.enabled.len()
+            config.enabled.len(),
+            plan.engine.name()
         ));
         Ok(Self {
+            preview_modes: PreviewMode::order(&plan, config.acceleration),
+            preview_hdr: media.hdr && plan.copy,
             config,
             plan,
             started,
@@ -185,10 +227,20 @@ impl Session {
                 .clone();
             bail!("推流进程已退出，请检查视频或切换画质。{detail}");
         }
-        if let Some(m) = &mut self.monitor
-            && (m.idle() || m.child.poll()?.is_some())
-        {
-            self.monitor = None;
+        if let Some(m) = &mut self.monitor {
+            if m.idle() {
+                self.monitor = None;
+            } else if m.child.poll()?.is_some()
+                || (self.preview_modes.len() > 1 && m.stalled_at_startup())
+            {
+                self.monitor = None;
+                self.preview_modes.remove(0);
+                logs.append(
+                    "StreamDesk",
+                    "warn",
+                    "监看回读未能正常运行，已释放预览进程。主流不受影响。",
+                );
+            }
         }
         if let Some(player) = &mut self.player
             && let Some(code) = player.poll()?
@@ -210,7 +262,20 @@ impl Session {
 
     pub fn preview(&mut self, tools: &Tools, logs: &Logs, seq: u64) -> Result<Option<Frame>> {
         if self.monitor.is_none() {
-            self.monitor = Some(Monitor::new(tools, &self.job, &self.preview_url, logs)?);
+            let mode = self
+                .preview_modes
+                .first()
+                .copied()
+                .context("当前设备无法预览，请使用协议播放按钮。")?;
+            self.monitor = Some(Monitor::new(
+                tools,
+                &self.job,
+                &self.preview_url,
+                logs,
+                mode,
+                &self.plan,
+                self.preview_hdr,
+            )?);
         }
         Ok(self.monitor.as_mut().and_then(|p| p.peek(seq)))
     }

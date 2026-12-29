@@ -1,7 +1,4 @@
-use crate::{
-    media::jpeg,
-    process::{Job, Managed, Tools},
-};
+use crate::process::{Job, Managed, Tools};
 use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::Value;
@@ -164,29 +161,139 @@ pub fn read_log(
     });
 }
 
-#[derive(Clone, Default, Serialize)]
+#[derive(Clone, Default)]
 pub struct Frame {
     pub seq: u64,
-    pub url: String,
+    pub packet: Vec<u8>,
 }
 
 pub struct Monitor {
     pub child: Managed,
     latest: Arc<Mutex<Frame>>,
     seen: Instant,
+    started: Instant,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewMode {
+    Intel,
+    Nvidia,
+    Software,
+    Keyframes,
+}
+
+impl PreviewMode {
+    pub fn order(plan: &crate::media::Plan, selection: crate::settings::Acceleration) -> Vec<Self> {
+        use crate::{encoding::Engine, settings::Acceleration};
+        if u64::from(plan.width) * u64::from(plan.height) < 2560 * 1440 {
+            return vec![Self::Software];
+        }
+        match (plan.engine, selection) {
+            (_, Acceleration::Cpu) | (Engine::Cpu, _) => vec![Self::Keyframes],
+            (Engine::Nvenc | Engine::VulkanNvenc, _) | (_, Acceleration::Nvidia) => {
+                vec![Self::Nvidia, Self::Intel, Self::Keyframes]
+            }
+            _ => vec![Self::Intel, Self::Nvidia, Self::Keyframes],
+        }
+    }
+
+    fn filter(self, w: u32, h: u32, hdr: bool) -> String {
+        let ratio = (768.0 / f64::from(w)).min(432.0 / f64::from(h)).min(1.);
+        let even = |v: u32| ((f64::from(v) * ratio * 0.5).round() as u32).max(1) * 2;
+        let (w, h) = (even(w), even(h));
+        match self {
+            Self::Intel => format!(
+                "fps=6,vpp_qsv=w={w}:h={h}:format=nv12:async_depth=1:tonemap={},hwdownload,format=nv12",
+                u8::from(hdr)
+            ),
+            Self::Nvidia => {
+                format!("fps=6,scale_cuda={w}:{h}:format=nv12:passthrough=0,hwdownload,format=nv12")
+            }
+            Self::Keyframes => format!("scale={w}:{h}:flags=fast_bilinear"),
+            Self::Software => concat!(
+                "fps=6,scale=768:432:force_original_aspect_ratio=decrease:",
+                "force_divisible_by=2:reset_sar=1"
+            )
+            .into(),
+        }
+    }
 }
 
 impl Monitor {
     // A separate reader samples the *published* stream. Stopping this reader
     // never changes encoder settings or interrupts third-party players.
-    pub fn new(tools: &Tools, job: &Job, url: &str, logs: &Logs) -> Result<Self> {
+    pub fn new(
+        tools: &Tools,
+        job: &Job,
+        url: &str,
+        logs: &Logs,
+        mode: PreviewMode,
+        plan: &crate::media::Plan,
+        hdr: bool,
+    ) -> Result<Self> {
         let mut cmd = tools.tool("ffmpeg")?;
-        cmd.args(["-hide_banner","-loglevel","error","-nostdin","-nostats",
-            "-rtsp_transport","tcp","-allowed_media_types","video","-timeout","6000000",
-            "-analyzeduration","300000","-probesize","800000","-threads","2","-i",url,
-            "-map","0:V:0","-an","-filter_threads","2","-vf",
-            "fps=6,scale=768:432:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1",
-            "-threads","2","-c:v","mjpeg","-q:v","5","-f","image2pipe","pipe:1"]);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-nostats"]);
+        let label = match mode {
+            PreviewMode::Intel => {
+                cmd.args([
+                    "-init_hw_device",
+                    "qsv=qs:hw,child_device_type=d3d11va",
+                    "-filter_hw_device",
+                    "qs",
+                    "-hwaccel",
+                    "qsv",
+                    "-hwaccel_output_format",
+                    "qsv",
+                    "-async_depth",
+                    "1",
+                ]);
+                "Intel QSV"
+            }
+            PreviewMode::Nvidia => {
+                cmd.args(["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]);
+                "NVIDIA NVDEC"
+            }
+            PreviewMode::Keyframes => {
+                cmd.args(["-skip_frame", "nokey"]);
+                "CPU 关键帧"
+            }
+            PreviewMode::Software => "CPU",
+        };
+        logs.info(&format!("监看回读 · {label}"));
+        cmd.args([
+            "-rtsp_transport",
+            "tcp",
+            "-allowed_media_types",
+            "video",
+            "-timeout",
+            "6000000",
+            "-analyzeduration",
+            "300000",
+            "-probesize",
+            "3000000",
+            "-threads",
+            "2",
+            "-i",
+            url,
+            "-map",
+            "0:V:0",
+            "-an",
+            "-filter_threads",
+            "2",
+            "-vf",
+            &mode.filter(plan.width, plan.height, hdr),
+            "-fps_mode",
+            "passthrough",
+            "-threads",
+            "2",
+            "-c:v",
+            "mjpeg",
+            "-q:v",
+            "5",
+            "-f",
+            "image2pipe",
+            "pipe:1",
+        ]);
         let mut child = Managed::spawn(&mut cmd, job)?;
         let pipe = child.0.stdout.take().context("无法读取预览画面")?;
         let err = child.0.stderr.take().context("无法读取预览日志")?;
@@ -204,7 +311,10 @@ impl Monitor {
                     if bytes.starts_with(&[0xff, 0xd8]) {
                         let mut last = buffer.lock().unwrap_or_else(|e| e.into_inner());
                         last.seq += 1;
-                        last.url = jpeg(&bytes);
+                        let seq = last.seq;
+                        last.packet.clear();
+                        last.packet.extend_from_slice(&seq.to_le_bytes());
+                        last.packet.extend_from_slice(&bytes);
                     }
                     bytes.clear();
                 }
@@ -214,6 +324,7 @@ impl Monitor {
             child,
             latest,
             seen: Instant::now(),
+            started: Instant::now(),
         })
     }
     pub fn peek(&mut self, seq: u64) -> Option<Frame> {
@@ -223,5 +334,9 @@ impl Monitor {
     }
     pub fn idle(&self) -> bool {
         self.seen.elapsed() > Duration::from_secs(3)
+    }
+    pub fn stalled_at_startup(&self) -> bool {
+        self.started.elapsed() > Duration::from_secs(8)
+            && self.latest.lock().unwrap_or_else(|e| e.into_inner()).seq == 0
     }
 }

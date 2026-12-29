@@ -29,6 +29,7 @@ import {
 } from 'lucide-react'
 import { CopyButton, Modal, Toggle, type Notify } from './controls'
 import {
+  accelerators,
   allUrls,
   clock,
   codec,
@@ -38,8 +39,8 @@ import {
   protocols,
   qualityOptions,
   rate,
+  type Acceleration,
   type Endpoint,
-  type Frame,
   type Media,
   type Plan,
   type Protocol,
@@ -65,6 +66,14 @@ function Preview({
   const [paused, pause] = useState(false)
   const [error, setError] = useState('')
   const [large, expand] = useState(false)
+  // Drop the previous WebView resource as soon as its replacement commits.
+  // Data URLs would otherwise keep many distinct decoded frames in the cache.
+  useEffect(
+    () => () => {
+      if (url) URL.revokeObjectURL(url)
+    },
+    [url],
+  )
   useEffect(() => {
     setUrl('')
     setError('')
@@ -79,11 +88,12 @@ function Preview({
     const read = async () => {
       try {
         if (document.visibilityState === 'visible') {
-          const frame = await invoke<Frame | null>('preview', { seq })
+          const frame = await invoke<ArrayBuffer>('preview', { seq })
           if (!active) return
-          if (frame) {
-            seq = frame.seq
-            setUrl(frame.url)
+          if (frame.byteLength > 8) {
+            seq = Number(new DataView(frame).getBigUint64(0, true))
+            const blob = new Blob([new Uint8Array(frame, 8)], { type: 'image/jpeg' })
+            setUrl(URL.createObjectURL(blob))
             setError('')
           } else if (!seq && Date.now() - began > 10000) setError('等待关键帧，可用右侧地址单独播放')
         }
@@ -202,7 +212,7 @@ export function SourcePanel({
     ? [
         `${media.width} × ${media.height}`,
         rate(media.fps),
-        codec(media.video),
+        codec(media.video) + (media.hdr ? ' HDR' : ''),
         media.audio || '无音轨',
       ].filter(Boolean)
     : []
@@ -254,6 +264,7 @@ export function SettingsPanel({
   customize: () => void
 }) {
   const audio = !!media?.audio
+  const mapped = media?.hdr && (plan?.engine === 'qsv' || plan?.engine === 'vulkanNvenc')
   return (
     <section className="panel config-panel" aria-label="推流设置">
       <div className="panel-head">
@@ -261,6 +272,25 @@ export function SettingsPanel({
           <SlidersHorizontal />
           推流设置
         </h2>
+        <span className="flex-fill" />
+        <div
+          className="engine-picker"
+          title="直推优先保留源编码。转码时可选择硬件，驱动不兼容会自动回退。"
+        >
+          <select
+            aria-label="编码加速"
+            value={config.acceleration}
+            disabled={locked}
+            onChange={(e) => change({ acceleration: e.target.value as Acceleration })}
+          >
+            {(Object.keys(accelerators) as Acceleration[]).map((key) => (
+              <option key={key} value={key}>
+                {accelerators[key]}
+              </option>
+            ))}
+          </select>
+          <ChevronDown />
+        </div>
       </div>
       <div className="config-body">
         <div className="config-row">
@@ -303,9 +333,19 @@ export function SettingsPanel({
               ))}
             </div>
           </div>
-          <div className="plan" title={plan ? plan.reason + ' · ' + planInfo(plan) : ''}>
+          <div
+            className="plan"
+            title={
+              plan
+                ? plan.reason + ' · ' + planInfo(plan) + (mapped ? ' · 已开启 HDR 到 SDR 映射' : '')
+                : ''
+            }
+          >
             <Gauge />
-            {plan ? planInfo(plan) : '等待有效的输出设置'}
+            <span>
+              {plan ? planInfo(plan) : '等待有效的输出设置'}
+              {mapped ? ' · HDR → SDR' : ''}
+            </span>
           </div>
         </div>
         <div className="switches">

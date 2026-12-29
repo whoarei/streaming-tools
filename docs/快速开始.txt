@@ -1,4 +1,4 @@
-流光推流台 StreamDesk 0.1.0  |  Windows x64
+流光推流台 StreamDesk 0.1.1  |  Windows x64
 
 1. 完整解压后打开 StreamDesk.exe，保留同目录的 resources 文件夹。
 2. 首次可直接点击右上角的“开始推流”，内置的是 12 秒无声循环示例。
@@ -21,3 +21,5 @@ SRT       srt://127.0.0.1:8890?streamid=read:live
 软件依赖 Microsoft Edge WebView2 Runtime。点击“使用手册”或打开 resources\manual.html 查看完整说明。
 
 用“检查更新”下载已签名的新版本，手动停止推流后即可安装。免安装版将在旁边新建目录，保留旧版。
+
+播放 4K 视频时建议使用“自动加速”。画质下方显示实际使用的编码器。仅 RTSP + 原画可优先直接转发 H.265。多协议 H.264 转码时，HDR 可能转为 SDR。

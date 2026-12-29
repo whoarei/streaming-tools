@@ -1,6 +1,6 @@
 {
   "name": "streamdesk",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -15,6 +15,8 @@
     "test": "cargo test --manifest-path src-tauri/Cargo.toml --locked && node --test tests/*.test.mjs",
     "test:desktop": "node tests/desktop.mjs && node tests/extended.mjs",
     "test:switching": "node tests/switching.mjs",
+    "test:perf": "node tests/performance.mjs",
+    "test:external": "node tests/external.mjs",
     "test:soak": "node tests/soak.mjs",
     "test:release": "node tests/release.mjs"
   },

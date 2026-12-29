@@ -1,4 +1,4 @@
-StreamDesk 0.1.0 · 第三方组件说明
+StreamDesk 0.1.1 · 第三方组件说明
 
 桌面程序经由本地进程调用 MediaMTX、FFmpeg、FFprobe 与 FFplay。
 媒体工具及配套 DLL 来自所列发行文件，未修改其二进制内容。

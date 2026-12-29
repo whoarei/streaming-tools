@@ -69,6 +69,25 @@ test('only copy enabled endpoints, including the WHEP URL', () => {
   assert.equal(allUrls(urls, ['rtsp']), urls[0].url)
   assert.equal(allUrls(urls, []), '')
 })
+
+test('acceleration selection and the actual runtime encoder stay distinct', () => {
+  const s = config()
+  assert.equal(draftKey(s), draftKey({ ...s, acceleration: 'auto' }))
+  assert.notEqual(draftKey(s), draftKey({ ...s, acceleration: 'intel' }))
+  assert.equal(JSON.parse(preference({ ...s, acceleration: 'cpu' })).acceleration, 'cpu')
+  const plan = {
+    width: 3840,
+    height: 2160,
+    fps: 60000 / 1001,
+    copy: false,
+    codec: 'H.264',
+    aac: true,
+    opus: true,
+    bitrate: 40000,
+  }
+  assert.match(planInfo({ ...plan, engine: 'qsv' }), /59.94 fps.*QSV/)
+  assert.match(planInfo({ ...plan, engine: 'vulkanNvenc' }), /NVENC/)
+})
 test('bind address is reset but configuration changes are retained', () => {
   const s = config()
   s.bind = '192.168.0.4'

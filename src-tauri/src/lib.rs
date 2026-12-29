@@ -1,5 +1,6 @@
 #![recursion_limit = "256"]
 mod controller;
+mod encoding;
 mod media;
 mod monitor;
 mod process;
@@ -10,7 +11,7 @@ mod updates;
 use anyhow::Result;
 use controller::{Check, Controller, Status};
 use media::{EXTENSIONS, Media};
-use monitor::{Entry, Frame};
+use monitor::Entry;
 use serde::Serialize;
 use settings::{Network, Protocol, Settings, networks};
 use std::{
@@ -111,8 +112,13 @@ async fn status(state: State<'_, Shared>) -> Reply<Status> {
 }
 
 #[tauri::command]
-async fn preview(state: State<'_, Shared>, seq: u64) -> Reply<Option<Frame>> {
-    worker(state, move |c| c.preview(seq)).await
+async fn preview(state: State<'_, Shared>, seq: u64) -> Reply<tauri::ipc::Response> {
+    // Empty when no new frame. Otherwise a u64 LE sequence followed by JPEG.
+    let packet = worker(state, move |c| {
+        Ok(c.preview(seq)?.map(|f| f.packet).unwrap_or_default())
+    })
+    .await?;
+    Ok(tauri::ipc::Response::new(packet))
 }
 
 #[tauri::command]

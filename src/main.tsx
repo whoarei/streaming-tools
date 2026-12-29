@@ -48,7 +48,12 @@ async function restore(boot: Bootstrap) {
   try {
     const raw = localStorage.getItem(prefKey)
     if (raw) {
-      const config = { ...JSON.parse(raw), bind: localIp, allInterfaces: false } as Settings
+      const config = {
+        ...boot.defaults,
+        ...JSON.parse(raw),
+        bind: localIp,
+        allInterfaces: false,
+      } as Settings
       if (!validateLocal(config)) {
         await invoke('preflight', { config })
         return config
@@ -298,7 +303,7 @@ function Studio({ boot, initial }: { boot: Bootstrap; initial: Settings }) {
                 : '未推流'
   const label = busy === 'start' ? '启动中' : busy === 'stop' ? '停止中' : live ? '停止推流' : '开始推流'
   const working = ['start', 'stop', 'apply'].includes(busy)
-  const plan = check?.plan || (pending ? null : status.plan)
+  const plan = live && !pending ? status.plan : check?.plan || null
   const flow = status.progress
   return (
     <>

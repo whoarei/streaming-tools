@@ -9,6 +9,21 @@ export const qualityOptions = {
   custom: '自定义',
 }
 export type Quality = keyof typeof qualityOptions
+export const accelerators = {
+  auto: '自动加速',
+  intel: 'Intel QSV 优先',
+  nvidia: 'NVIDIA 优先',
+  cpu: '仅 CPU',
+}
+export type Acceleration = keyof typeof accelerators
+const engineNames = {
+  copy: '直推',
+  auto: '转码',
+  qsv: 'QSV',
+  nvenc: 'NVENC',
+  vulkanNvenc: 'NVENC',
+  cpu: 'x264',
+}
 
 export interface Settings {
   stream: string
@@ -18,6 +33,7 @@ export interface Settings {
   ports: Record<PortKey, number>
   rtspUdp: boolean
   quality: Quality
+  acceleration: Acceleration
   custom: { height: number; bitrate: number; fps: number }
   looped: boolean
   audio: boolean
@@ -34,6 +50,7 @@ export type Network = { ip: string; name: string }
 export type Conflict = { field: PortKey; reason: string; suggestion: number | null }
 export type Plan = {
   copy: boolean
+  engine: keyof typeof engineNames
   codec: string
   width: number
   height: number
@@ -53,6 +70,7 @@ export type Media = {
   fps: number
   duration: number
   video: string
+  hdr: boolean
   audio: string | null
   thumbnail: string | null
 }
@@ -76,7 +94,6 @@ export type Bootstrap = {
   version: string
 }
 export type LogEntry = { time: number; source: string; level: string; message: string }
-export type Frame = { seq: number; url: string }
 export const localIp = '127.0.0.1'
 export const prefKey = 'streamdesk-settings-v1'
 export const names: Record<PortKey, string> = {
@@ -125,8 +142,8 @@ export function planInfo(plan: Plan) {
   return [
     `${plan.width} × ${plan.height}`,
     rate(plan.fps),
-    plan.codec + (plan.copy ? ' 直推' : ' 转码'),
-    plan.bitrate ? `${plan.bitrate} kbps` : '',
+    plan.codec + ' ' + (plan.copy ? '直推' : engineNames[plan.engine] || '转码'),
+    plan.bitrate ? (plan.bitrate >= 10000 ? `${plan.bitrate / 1000} Mbps` : `${plan.bitrate} kbps`) : '',
     audio,
   ]
     .filter(Boolean)
@@ -179,6 +196,7 @@ export function draftKey(s: Settings) {
     ...Object.keys(names).map((key) => s.ports[key as PortKey]),
     s.rtspUdp,
     s.quality,
+    s.acceleration || 'auto',
     s.quality === 'custom' ? [s.custom.height, s.custom.bitrate, s.custom.fps] : null,
     s.looped,
     s.audio,

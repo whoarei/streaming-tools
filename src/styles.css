@@ -644,6 +644,30 @@ h2 svg {
 .net-btn {
   gap: 6px;
 }
+.engine-picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.engine-picker select {
+  font-size: 13px;
+  appearance: none;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  height: 30px;
+  background: #222832;
+  color: var(--sub);
+  padding: 0 29px 0 12px;
+  cursor: pointer;
+}
+.engine-picker svg {
+  pointer-events: none;
+  color: var(--sub);
+  position: absolute;
+  right: 8px;
+  width: 14px;
+  height: 14px;
+}
 .external-access {
   display: flex;
   align-items: center;

@@ -39,6 +39,16 @@ pub enum Quality {
     Custom,
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Acceleration {
+    #[default]
+    Auto,
+    Intel,
+    Nvidia,
+    Cpu,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Eq, PartialEq)]
 pub struct Custom {
     pub height: u16,
@@ -69,6 +79,8 @@ pub struct Settings {
     pub ports: Ports,
     pub rtsp_udp: bool,
     pub quality: Quality,
+    #[serde(default)]
+    pub acceleration: Acceleration,
     pub custom: Custom,
     pub looped: bool,
     pub audio: bool,
@@ -93,6 +105,7 @@ impl Default for Settings {
             },
             rtsp_udp: false,
             quality: Quality::Source,
+            acceleration: Acceleration::Auto,
             custom: Custom {
                 height: 720,
                 bitrate: 2500,
@@ -382,13 +395,15 @@ impl Settings {
         };
         json!({
             "logLevel":"info", "logDestinations":["stdout"],"logStructured":true,
+            "writeQueueSize":4096,
             "ui":false,"api":false,"metrics":false,"pprof":false,"playback":false,"moq":false,
             "rtsp":true,"rtspAddress":rtsp_address,
             "rtspTransports":if udp { vec!["tcp","udp"] } else { vec!["tcp"] },
             "rtpAddress":a(self.ports.rtp),"rtcpAddress":a(self.ports.rtcp),
             "rtmp":self.has(Rtmp),"rtmpAddress":a(self.ports.rtmp),
             "hls":self.has(Hls),"hlsAddress":a(self.ports.hls),"hlsAlwaysRemux":true,
-            "hlsVariant":"fmp4","hlsSegmentDuration":"1s",
+            // Allow the shorter GOP that occurs at 29.97 and 59.94 fps.
+            "hlsVariant":"fmp4","hlsSegmentDuration":"900ms",
             "webrtc":self.has(Webrtc),"webrtcAddress":a(self.ports.webrtc),
             "webrtcLocalUDPAddress":a(self.ports.ice),"webrtcIPsFromInterfaces":false,
             "webrtcAdditionalHosts":[self.bind.to_string()],

@@ -1,4 +1,5 @@
 use crate::{
+    encoding::Engine,
     process::{Tools, capture, local_file},
     settings::{Protocol::*, Quality, Settings},
 };
@@ -28,6 +29,7 @@ pub struct Media {
     pub fps: f64,
     pub duration: f64,
     pub video: String,
+    pub hdr: bool,
     pub audio: Option<String>,
     pub thumbnail: Option<String>,
     #[serde(skip)]
@@ -52,7 +54,7 @@ fn ratio(value: &Value) -> Option<f64> {
     (r.is_finite() && r > 0.).then_some(r)
 }
 
-pub fn jpeg(bytes: &[u8]) -> String {
+fn jpeg(bytes: &[u8]) -> String {
     format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes))
 }
 
@@ -66,9 +68,21 @@ impl Media {
             "请选择 MP4、MOV、MKV、AVI、TS 等视频文件。"
         );
         let mut probe = tools.tool("ffprobe")?;
-        probe.args(["-v","error","-protocol_whitelist","file","-show_entries",
-            "stream=codec_type,codec_name,profile,width,height,pix_fmt,has_b_frames,avg_frame_rate,r_frame_rate,sample_aspect_ratio:stream_disposition=attached_pic:stream_side_data=rotation:format=duration",
-            "-of","json","-i"]).arg(path);
+        probe.args(["-v", "error", "-protocol_whitelist", "file"]);
+        Self::input_options(&mut probe, path);
+        probe
+            .args([
+                "-show_entries",
+                concat!(
+                    "stream=codec_type,codec_name,profile,width,height,pix_fmt,has_b_frames,",
+                    "avg_frame_rate,r_frame_rate,sample_aspect_ratio,color_transfer:",
+                    "stream_disposition=attached_pic:stream_side_data=rotation:format=duration"
+                ),
+                "-of",
+                "json",
+                "-i",
+            ])
+            .arg(path);
         let info: Value = serde_json::from_slice(&capture(probe, Duration::from_secs(10))?)
             .context("无法识别视频信息。")?;
         let streams = info["streams"]
@@ -124,6 +138,10 @@ impl Media {
             duration,
             audio,
             video: video["codec_name"].as_str().unwrap_or("unknown").into(),
+            hdr: matches!(
+                video["color_transfer"].as_str(),
+                Some("smpte2084" | "arib-std-b67")
+            ),
             pixels: video["pix_fmt"].as_str().unwrap_or("").into(),
             profile: video["profile"].as_str().unwrap_or("").into(),
             b_frames: video["has_b_frames"].as_u64().unwrap_or(1) > 0,
@@ -133,6 +151,18 @@ impl Media {
             modified: md.modified().ok(),
             bytes: md.len(),
         })
+    }
+
+    // At high TS bitrates the first AAC packets can be past FFmpeg's 5 MB
+    // default probe window. Keep probe and publishing stream maps consistent.
+    fn input_options(cmd: &mut Command, path: &Path) {
+        if path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+            ["ts", "mts", "m2ts"]
+                .iter()
+                .any(|v| v.eq_ignore_ascii_case(e))
+        }) {
+            cmd.args(["-probesize", "32M", "-analyzeduration", "3M"]);
+        }
     }
 
     pub fn check(&self) -> Result<()> {
@@ -188,6 +218,7 @@ fn thumbnail(tools: &Tools, path: &Path, duration: f64) -> Result<String> {
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     pub copy: bool,
+    pub engine: Engine,
     pub codec: &'static str,
     pub width: u32,
     pub height: u32,
@@ -226,6 +257,17 @@ impl Plan {
         let fps_cap = limits
             .map(|l| l.2)
             .filter(|f| m.fps == 0. || m.fps > f64::from(*f));
+        // Unbounded constant-quality UHD can exceed the muxer's segment
+        // limit on detailed scenes. Preserve dimensions and frame rate,
+        // while using a predictable VBR budget for transcoded UHD video.
+        let bitrate = limits.map(|v| v.1).or_else(|| {
+            let pixels = u64::from(width) * u64::from(height);
+            if copy || pixels < 2560 * 1440 {
+                return None;
+            }
+            let rate = if m.fps > 0.0 { m.fps } else { 30.0 };
+            Some(((pixels as f64 * rate / 12_500_000.).round() as u32).clamp(10, 60) * 1000)
+        });
         let audio = s.audio && m.audio.is_some();
         let reason = if copy {
             "视频直接转发"
@@ -240,12 +282,13 @@ impl Plan {
         };
         Self {
             copy,
+            engine: if copy { Engine::Copy } else { Engine::Auto },
             codec: if copy && hevc { "H.265" } else { "H.264" },
             width,
             height,
             fps: fps_cap.map_or(m.fps, f64::from),
             fps_cap,
-            bitrate: limits.map(|v| v.1),
+            bitrate,
             aac: audio && s.enabled.iter().any(|p| *p != Webrtc),
             opus: audio && rtc,
             reason,
@@ -273,40 +316,34 @@ impl Plan {
             "-filter_threads",
             "3",
             "-re",
+            // Hardware initialization must not lead to seconds of sending
+            // faster than the capture clock and growing WebRTC playout delay.
+            "-readrate_catchup",
+            "1",
         ]);
         if s.looped {
             cmd.args(["-stream_loop", "-1"]);
         }
-        cmd.args(["-protocol_whitelist", "file", "-threads", "4", "-i"])
+        cmd.args(["-protocol_whitelist", "file"]);
+        Media::input_options(&mut cmd, &media.path);
+        self.engine.input(&mut cmd, media);
+        cmd.arg("-i")
             .arg(&media.path)
             .args(["-map", "0:V:0", "-sn", "-dn"]);
         if self.copy {
             cmd.args(["-c:v", "copy"]);
         } else {
-            let mut filter = format!(
-                "scale={}:{}:flags=bicubic,setsar=1",
-                self.width, self.height
-            );
-            if let Some(fps) = self.fps_cap {
-                filter.push_str(&format!(",fps={fps}"));
-            }
+            self.engine.output(&mut cmd, self, media);
+            let gop = if self.fps > 0. {
+                self.fps.ceil().clamp(1., 240.) as u32
+            } else {
+                30
+            };
             cmd.args([
-                "-vf",
-                &filter,
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-tune",
-                "zerolatency",
-                "-threads:v",
-                "6",
-                "-pix_fmt",
-                "yuv420p",
                 "-bf",
                 "0",
-                "-sc_threshold",
-                "0",
+                "-g",
+                &gop.to_string(),
                 "-force_key_frames",
                 "expr:gte(t,n_forced*1)",
             ]);
@@ -317,13 +354,11 @@ impl Plan {
                 cmd.args([
                     "-b:v",
                     &format!("{k}k"),
-                    "-maxrate",
+                    "-maxrate:v",
                     &format!("{}k", k * 12 / 10),
-                    "-bufsize",
+                    "-bufsize:v",
                     &format!("{}k", k * 2),
                 ]);
-            } else {
-                cmd.args(["-crf", "21"]);
             }
         }
         if self.aac {
