@@ -9,6 +9,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const release = join(root, 'release')
 const cache = join(root, 'artifacts/cache')
 const output = join(root, 'src-tauri/target/release')
+const sevenZip = process.env.SEVENZIP || join(process.env.ProgramFiles, '7-Zip', '7z.exe')
 const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 const base = 'StreamDesk-' + version
 const portable = base + '-win-x64'
@@ -74,7 +75,20 @@ async function sums(dir, names) {
 }
 
 async function zip(dir, entry, file) {
-  tool('tar.exe', ['-a', '-cf', file, '-C', dir, entry])
+  console.log('Packaging', entry)
+  // Server 2022's bundled tar can crash while writing a ZIP. Explicit UTF-8
+  // names preserve the Chinese manual on both Explorer and the Rust updater.
+  execFileSync(
+    sevenZip,
+    ['a', '-tzip', '-mm=Deflate', '-mx=3', '-mcu=on', '-mmt=2', '-bsp0', file, entry],
+    {
+      cwd: dir,
+      windowsHide: true,
+      stdio: 'inherit',
+      timeout: 180000,
+    },
+  )
+  tool(sevenZip, ['t', '-bsp0', file])
 }
 
 await mkdir(release, { recursive: true })
@@ -128,6 +142,7 @@ try {
   const upstream = join(source, 'upstream')
   await mkdir(upstream)
   for (const [name, repo, ref, expected] of sources) {
+    console.log('Verifying upstream archive', name)
     const file = name + '.tar.gz'
     const archive = join(cache, file)
     if (!existsSync(archive)) {

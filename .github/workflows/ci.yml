@@ -22,8 +22,42 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  plan:
+    name: Locate tested Windows artifacts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      tested_run: ${{ steps.find.outputs.run }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then exit 0; fi
+          # Reuse only a successful main push for this exact commit, never PR artifacts.
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&head_sha=$GITHUB_SHA&event=push&status=success&per_page=20" \
+            --jq '.workflow_runs[] | select(.event=="push" and .head_branch=="main" and .conclusion=="success") | .id')
+          for run in $runs; do
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.head_sha')
+            [[ "$sha" == "$GITHUB_SHA" ]] || continue
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" \
+              --jq '[.artifacts[] | select(.name=="windows-x64" and .expired==false)] | length')
+            if [[ "$count" == 1 ]]; then
+              echo "run=$run" >> "$GITHUB_OUTPUT"
+              echo "Using tested Windows artifacts from $run"
+              break
+            fi
+          done
+
   windows:
     name: Windows x64 · test, package and play streams
+    needs: plan
+    if: needs.plan.outputs.tested_run == ''
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
@@ -38,6 +72,17 @@ jobs:
         run: node scripts/release.mjs check
       - name: Install Rust
         run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component clippy,rustfmt --no-self-update
+      - name: Cache compiled dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            src-tauri/target/debug/deps
+            src-tauri/target/debug/build
+            src-tauri/target/debug/.fingerprint
+            src-tauri/target/release/deps
+            src-tauri/target/release/build
+            src-tauri/target/release/.fingerprint
+          key: windows-2022-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('src-tauri/Cargo.lock') }}
       - name: Install locked frontend dependencies
         run: npm ci --no-fund --no-audit
       - name: Prepare verified media tools and offline help
@@ -53,6 +98,7 @@ jobs:
         run: npm run tauri -- build --bundles nsis -- --locked
       - name: Assemble portable and source archives
         if: github.event_name != 'pull_request'
+        timeout-minutes: 8
         run: node scripts/package.mjs
       - name: Test actual portable update extraction
         if: github.event_name != 'pull_request'
@@ -109,10 +155,15 @@ jobs:
 
   publish:
     name: Sign, verify and publish
-    needs: windows
-    if: github.repository == 'whoarei/streaming-tools' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: [plan, windows]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.windows.result == 'success' || needs.plan.outputs.tested_run != '') &&
+      github.repository == 'whoarei/streaming-tools' &&
+      github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
     permissions:
       contents: write
+      actions: read
     environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -128,6 +179,9 @@ jobs:
         with:
           name: windows-x64
           path: artifacts/publish
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.plan.outputs.tested_run || github.run_id }}
+          digest-mismatch: error
       - name: Prepare signing and verification tools
         run: |
           npm ci --no-fund --no-audit --ignore-scripts

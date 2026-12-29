@@ -32,7 +32,7 @@ await mkdir('artifacts/release-test', { recursive: true })
 const work = await mkdtemp(resolve('artifacts/release-test/中文路径 测试-'))
 const result = { files: await verify(release) }
 for (const folder of [portable, src]) {
-  run('tar.exe', ['-xf', join(release, folder + '.zip'), '-C', work])
+  run(sevenZip, ['x', '-y', '-bso0', '-bsp0', join(release, folder + '.zip'), '-o' + work])
 }
 const folder = join(work, portable)
 const source = join(work, src)
