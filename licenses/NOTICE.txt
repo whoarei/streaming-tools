@@ -1,0 +1,31 @@
+StreamDesk 0.1.0 · 第三方组件说明
+
+桌面程序经由本地进程调用 MediaMTX、FFmpeg、FFprobe 与 FFplay。
+媒体工具及配套 DLL 来自所列发行文件，未修改其二进制内容。
+程序自身的 Cargo / npm 依赖清单和随附许可文本见 dependencies.txt。
+制作安装包使用 Tauri 和 NSIS。WebView2 Runtime 由微软提供和维护。
+
+MediaMTX v1.23.0 (Windows AMD64)
+  Copyright (c) 2019 aler9
+  MIT，见 MediaMTX-MIT.txt
+  https://github.com/bluenviron/mediamtx/releases/tag/v1.23.0
+  https://github.com/bluenviron/mediamtx/tree/v1.23.0
+
+FFmpeg / FFprobe / FFplay n8.1.3-1018-g945159fc5b-20261130
+  Copyright (c) 2000-2026 the FFmpeg developers
+  Windows x64 GPL shared build，包含 libx264 等可选库。
+  随构建提供的 GPL 版本 3 文本见 FFmpeg-GPL-3.0.txt。
+  具体构建选项和程序报告的许可说明见 FFmpeg-build.txt。
+  https://ffmpeg.org/
+  https://github.com/FFmpeg/FFmpeg/tree/945159fc5ba05803b630b64bfe62ace6d50b85ad
+  https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45
+  https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/autobuild-2026-11-30-12-45
+  https://ffmpeg.org/legal.html
+
+同批交付的源码压缩包中，upstream 目录提供上述 FFmpeg 源码版本、
+FFmpeg-Builds 构建脚本快照与 MediaMTX 源码归档。
+这些归档不含构建脚本可能另外获取的全部外部库及交叉编译工具链。
+如需对外再发行，请核对实际构建中各组件许可和完整对应源码的提供方式。
+
+示例视频由 scripts/sample.mjs 直接绘制并编码，无第三方影像或音乐素材。
+软件不会以任何第三方项目的名义提供支持。

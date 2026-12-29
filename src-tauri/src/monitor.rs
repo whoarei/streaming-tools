@@ -1,0 +1,227 @@
+use crate::{
+    media::jpeg,
+    process::{Job, Managed, Tools},
+};
+use anyhow::{Context, Result};
+use serde::Serialize;
+use serde_json::Value;
+use std::{
+    collections::VecDeque,
+    io::{BufRead, BufReader, Read},
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Clone, Serialize)]
+pub struct Entry {
+    pub time: u64,
+    pub source: &'static str,
+    pub level: &'static str,
+    pub message: String,
+}
+
+#[derive(Default, Clone)]
+pub struct Logs(Arc<Mutex<VecDeque<Entry>>>);
+
+impl Logs {
+    pub fn append(&self, source: &'static str, level: &'static str, message: &str) {
+        let mut logs = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if logs.len() >= 300 {
+            logs.pop_front();
+        }
+        logs.push_back(Entry {
+            time: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64,
+            source,
+            level,
+            message: message.chars().take(800).collect(),
+        });
+    }
+    pub fn info(&self, msg: &str) {
+        self.append("StreamDesk", "info", msg);
+    }
+    pub fn error(&self, msg: &str) {
+        self.append("StreamDesk", "error", msg);
+    }
+    pub fn read(&self) -> Vec<Entry> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect()
+    }
+}
+
+#[derive(Default, Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    pub frames: u64,
+    pub position: f64,
+    pub fps: f64,
+    pub speed: f64,
+}
+
+#[derive(Default, Debug)]
+pub struct Signals {
+    pub listeners: usize,
+    pub published: bool,
+    pub error: String,
+    pub progress: Progress,
+    pub last_frame: Option<Instant>,
+}
+
+pub type Shared = Arc<Mutex<Signals>>;
+
+pub fn read_progress(pipe: impl Read + Send + 'static, state: Shared) {
+    thread::spawn(move || {
+        for line in BufReader::new(pipe).lines().map_while(Result::ok) {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let mut data = state.lock().unwrap_or_else(|e| e.into_inner());
+            let number = || {
+                value
+                    .trim()
+                    .trim_end_matches('x')
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite())
+                    .unwrap_or(0.)
+                    .max(0.)
+            };
+            match key {
+                "frame" => {
+                    let frame = number() as u64;
+                    if frame > data.progress.frames {
+                        data.last_frame = Some(Instant::now());
+                    }
+                    data.progress.frames = frame;
+                }
+                "fps" => data.progress.fps = number(),
+                "out_time_us" => data.progress.position = number() / 1_000_000.,
+                "speed" => data.progress.speed = number(),
+                _ => {}
+            }
+        }
+    });
+}
+
+pub fn read_log(
+    pipe: impl Read + Send + 'static,
+    logs: Logs,
+    state: Shared,
+    source: &'static str,
+    password: &str,
+) {
+    let password = password.to_owned();
+    thread::spawn(move || {
+        for raw in BufReader::new(pipe).lines().map_while(Result::ok) {
+            if raw.trim().is_empty() {
+                continue;
+            }
+            let line = if password.is_empty() {
+                raw
+            } else {
+                raw.replace(&password, "***")
+            };
+            let event = if source == "MediaMTX" {
+                serde_json::from_str::<Value>(&line).ok()
+            } else {
+                None
+            };
+            let msg = event
+                .as_ref()
+                .and_then(|v| v["message"].as_str())
+                .unwrap_or(&line);
+            let level = match event.as_ref().and_then(|v| v["level"].as_str()) {
+                Some("WAR") if msg.contains("skipping track") => "info",
+                Some("WAR") => "warn",
+                Some("INF") => "info",
+                Some("DEB") => continue,
+                _ if source == "FFmpeg" && !msg.to_lowercase().contains("error") => "warn",
+                _ => "error",
+            };
+            {
+                let mut signals = state.lock().unwrap_or_else(|e| e.into_inner());
+                if source == "MediaMTX" && event.is_some() {
+                    if msg.contains("] started with listener") {
+                        signals.listeners += 1;
+                    }
+                    if msg.contains("] is publishing to path '") {
+                        signals.published = true;
+                    }
+                }
+                if level == "error" || (source == "FFmpeg" && signals.error.is_empty()) {
+                    signals.error = msg.chars().take(300).collect();
+                }
+            }
+            logs.append(source, level, msg);
+        }
+    });
+}
+
+#[derive(Clone, Default, Serialize)]
+pub struct Frame {
+    pub seq: u64,
+    pub url: String,
+}
+
+pub struct Monitor {
+    pub child: Managed,
+    latest: Arc<Mutex<Frame>>,
+    seen: Instant,
+}
+
+impl Monitor {
+    // A separate reader samples the *published* stream. Stopping this reader
+    // never changes encoder settings or interrupts third-party players.
+    pub fn new(tools: &Tools, job: &Job, url: &str, logs: &Logs) -> Result<Self> {
+        let mut cmd = tools.tool("ffmpeg")?;
+        cmd.args(["-hide_banner","-loglevel","error","-nostdin","-nostats",
+            "-rtsp_transport","tcp","-allowed_media_types","video","-timeout","6000000",
+            "-analyzeduration","300000","-probesize","800000","-threads","2","-i",url,
+            "-map","0:V:0","-an","-filter_threads","2","-vf",
+            "fps=6,scale=768:432:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1",
+            "-threads","2","-c:v","mjpeg","-q:v","5","-f","image2pipe","pipe:1"]);
+        let mut child = Managed::spawn(&mut cmd, job)?;
+        let pipe = child.0.stdout.take().context("无法读取预览画面")?;
+        let err = child.0.stderr.take().context("无法读取预览日志")?;
+        read_log(err, logs.clone(), Shared::default(), "预览", "");
+        let latest = Arc::new(Mutex::new(Frame::default()));
+        let buffer = latest.clone();
+        thread::spawn(move || {
+            let mut reader = BufReader::new(pipe);
+            let mut bytes = Vec::with_capacity(96 * 1024);
+            while let Ok(n) = reader.read_until(0xd9, &mut bytes) {
+                if n == 0 || bytes.len() > 4 * 1024 * 1024 {
+                    break;
+                }
+                if bytes.ends_with(&[0xff, 0xd9]) {
+                    if bytes.starts_with(&[0xff, 0xd8]) {
+                        let mut last = buffer.lock().unwrap_or_else(|e| e.into_inner());
+                        last.seq += 1;
+                        last.url = jpeg(&bytes);
+                    }
+                    bytes.clear();
+                }
+            }
+        });
+        Ok(Self {
+            child,
+            latest,
+            seen: Instant::now(),
+        })
+    }
+    pub fn peek(&mut self, seq: u64) -> Option<Frame> {
+        self.seen = Instant::now();
+        let frame = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        (frame.seq != 0 && frame.seq != seq).then(|| frame.clone())
+    }
+    pub fn idle(&self) -> bool {
+        self.seen.elapsed() > Duration::from_secs(3)
+    }
+}

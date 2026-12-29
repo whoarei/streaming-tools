@@ -1,0 +1,38 @@
+{
+  "name": "streamdesk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "tauri": "tauri",
+    "resources": "node scripts/resources.mjs",
+    "sample": "node scripts/sample.mjs",
+    "desktop": "npm run resources && tauri dev",
+    "package": "npm run resources && tauri build --bundles nsis -- --locked && node scripts/package.mjs",
+    "check": "tsc --noEmit && cargo fmt --manifest-path src-tauri/Cargo.toml -- --check && cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings",
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml --locked && node --test tests/*.test.mjs",
+    "test:desktop": "node tests/desktop.mjs && node tests/extended.mjs",
+    "test:switching": "node tests/switching.mjs",
+    "test:soak": "node tests/soak.mjs",
+    "test:release": "node tests/release.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "lucide-react": "0.577.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.62.1",
+    "@tauri-apps/cli": "2.13.1",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3",
+    "vite": "8.4.6"
+  }
+}

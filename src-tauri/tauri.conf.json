@@ -1,0 +1,64 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "StreamDesk",
+  "identifier": "dev.streamdesk.local",
+  "version": "0.1.0",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1436",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "流光推流台 · StreamDesk",
+        "label": "main",
+        "width": 1180,
+        "height": 812,
+        "minWidth": 870,
+        "minHeight": 600,
+        "preventOverflow": true,
+        "resizable": true,
+        "center": true,
+        "theme": "Dark",
+        "backgroundColor": "#101217",
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src ipc: http://ipc.localhost; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "capabilities": ["main"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "resources": ["resources/**/*"],
+    "shortDescription": "StreamDesk 本地视频多协议推流工具",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": false,
+        "compression": "lzma"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/whoarei/streaming-tools/releases/latest/download/latest.json"],
+      "requireSignedVersion": true,
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBDNkM4QkJFMjI4NUY2QTIKUldTaTlvVWl2b3RzRElzQkNhYk92aU5lcUtzcXpJbHBhUGpubTVJWlV0SkdpN0xkZlV3aVAvOEEK",
+      "windows": {
+        "installMode": "passive"
+      },
+      "allowDowngrades": false
+    }
+  }
+}

@@ -1,0 +1,162 @@
+name: CI and signed release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: streamdesk-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  RUSTUP_TOOLCHAIN: '1.95.0'
+  CARGO_BUILD_JOBS: '3'
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows x64 · test, package and play streams
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Verify version and target
+        run: node scripts/release.mjs check
+      - name: Install Rust
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component clippy,rustfmt --no-self-update
+      - name: Install locked frontend dependencies
+        run: npm ci --no-fund --no-audit
+      - name: Prepare verified media tools and offline help
+        run: npm run resources
+      - name: Build frontend
+        run: npm run build
+      - name: Type checks, rustfmt and Clippy
+        run: npm run check
+      - name: Unit tests and real RTSP loopback
+        run: npm test
+      - name: Create Tauri installer
+        if: github.event_name != 'pull_request'
+        run: npm run tauri -- build --bundles nsis -- --locked
+      - name: Assemble portable and source archives
+        if: github.event_name != 'pull_request'
+        run: node scripts/package.mjs
+      - name: Test actual portable update extraction
+        if: github.event_name != 'pull_request'
+        run: |
+          $env:STREAMDESK_TEST_ZIP = (Get-Item 'release/*-win-x64.zip').FullName
+          cargo test --locked --manifest-path src-tauri/Cargo.toml unpack_real_portable -- --ignored
+      - name: Ensure WebView2 is present
+        if: github.event_name != 'pull_request'
+        run: |
+          $paths = @("${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe",
+                     "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe")
+          if (-not (Get-Item -Path $paths -ErrorAction SilentlyContinue)) {
+            $file = Join-Path $env:RUNNER_TEMP 'WebView2Setup.exe'
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $file
+            $sig = Get-AuthenticodeSignature -LiteralPath $file
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation,') {
+              throw 'Unexpected WebView2 installer signature'
+            }
+            Start-Process -FilePath $file -ArgumentList '/silent','/install' -WindowStyle Hidden -Wait
+            if (-not (Get-Item -Path $paths -ErrorAction SilentlyContinue)) { throw 'WebView2 unavailable' }
+          }
+          Get-Item -Path $paths -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "WebView2 runtime $($_.VersionInfo.ProductVersion)"
+          }
+      - name: Check the ZIP and installer with WebView2, FFmpeg and Edge
+        if: github.event_name != 'pull_request'
+        run: npm run test:release
+      - name: Exercise 16 consecutive protocol changes
+        if: github.event_name != 'pull_request'
+        run: npm run test:switching
+      - name: Verify clean build
+        run: git diff --exit-code
+      - name: Stage release assets
+        if: github.event_name != 'pull_request'
+        run: node scripts/release.mjs stage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: windows-x64
+          path: artifacts/publish/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: test-diagnostics
+          path: |
+            artifacts/desktop/*.png
+            artifacts/release-test/*/test-*/*.png
+            artifacts/release-test/report.json
+          if-no-files-found: ignore
+          retention-days: 3
+
+  publish:
+    name: Sign, verify and publish
+    needs: windows
+    if: github.repository == 'whoarei/streaming-tools' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    permissions:
+      contents: write
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-x64
+          path: artifacts/publish
+      - name: Prepare signing and verification tools
+        run: |
+          npm ci --no-fund --no-audit --ignore-scripts
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          node scripts/release.mjs check
+      - name: Sign only the tested installer and portable ZIP
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/release.mjs sign
+      - name: Verify the public key, signatures, versions and URLs
+        run: node scripts/release.mjs verify
+      - name: Publish a complete draft as the latest stable version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        working-directory: artifacts/publish
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS.txt
+          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft); then
+            if [[ "$draft" != "true" ]]; then
+              echo 'Refusing to replace an existing public release.'
+              exit 1
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft \
+              --title "流光推流台 · StreamDesk $GITHUB_REF_NAME" --notes-file ../release-notes.md
+          fi
+          gh release upload "$GITHUB_REF_NAME" ./* --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest --notes-file ../release-notes.md
+

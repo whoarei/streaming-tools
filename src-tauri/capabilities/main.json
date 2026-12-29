@@ -1,0 +1,25 @@
+{
+  "identifier": "main",
+  "description": "Only the bundled main window can control the local stream.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-bootstrap",
+    "allow-browse-video",
+    "allow-inspect-source",
+    "allow-preflight",
+    "allow-start",
+    "allow-stop",
+    "allow-status",
+    "allow-preview",
+    "allow-open-manual",
+    "allow-read-logs",
+    "allow-open-player",
+    "allow-check-update",
+    "allow-download-update",
+    "allow-install-update",
+    "allow-discard-update",
+    "allow-open-releases"
+  ]
+}

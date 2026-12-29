@@ -1,0 +1,764 @@
+{
+  "version": "0.1.0",
+  "date": "2026-12-29",
+  "platform": "Windows 11 x64",
+  "webview2": "159.0.4402.78",
+  "desktop": [
+    {
+      "title": "六种窗口尺寸",
+      "result": [
+        {
+          "width": 870,
+          "height": 600,
+          "scrollWidth": 870,
+          "scrollHeight": 600,
+          "clipped": [],
+          "overflow": false
+        },
+        {
+          "width": 920,
+          "height": 675,
+          "scrollWidth": 920,
+          "scrollHeight": 675,
+          "clipped": [],
+          "overflow": false
+        },
+        {
+          "width": 1024,
+          "height": 700,
+          "scrollWidth": 1024,
+          "scrollHeight": 700,
+          "clipped": [],
+          "overflow": false
+        },
+        {
+          "width": 1200,
+          "height": 810,
+          "scrollWidth": 1200,
+          "scrollHeight": 810,
+          "clipped": [],
+          "overflow": false
+        },
+        {
+          "width": 1366,
+          "height": 920,
+          "scrollWidth": 1366,
+          "scrollHeight": 920,
+          "clipped": [],
+          "overflow": false
+        },
+        {
+          "width": 1180,
+          "height": 812,
+          "scrollWidth": 1180,
+          "scrollHeight": 812,
+          "clipped": [],
+          "overflow": false
+        }
+      ]
+    },
+    {
+      "title": "逐条复制、WebRTC 网页与 WHEP、复制全部",
+      "result": [
+        "rtsp://127.0.0.1:554/live",
+        "rtmp://127.0.0.1:1935/live",
+        "http://127.0.0.1:8888/live/index.m3u8",
+        "http://127.0.0.1:8889/live/",
+        "http://127.0.0.1:8889/live/whep",
+        "srt://127.0.0.1:8890?streamid=read:live",
+        "rtsp://127.0.0.1:554/live\r\nrtmp://127.0.0.1:1935/live\r\nhttp://127.0.0.1:8888/live/index.m3u8\r\nhttp://127.0.0.1:8889/live/\r\nhttp://127.0.0.1:8889/live/whep\r\nsrt://127.0.0.1:8890?streamid=read:live"
+      ]
+    },
+    {
+      "title": "非法流名、空协议、同端口与外部占用提示",
+      "result": true
+    },
+    {
+      "title": "示例视频同时解码五个协议及两个网页",
+      "result": [
+        {
+          "url": "rtsp://127.0.0.1:554/live",
+          "width": 1280,
+          "height": 720,
+          "different": 8,
+          "frames": 8,
+          "audio": []
+        },
+        {
+          "url": "rtmp://127.0.0.1:1935/live",
+          "width": 1280,
+          "height": 720,
+          "different": 8,
+          "frames": 8,
+          "audio": []
+        },
+        {
+          "url": "http://127.0.0.1:8888/live/index.m3u8",
+          "width": 1280,
+          "height": 720,
+          "different": 8,
+          "frames": 8,
+          "audio": []
+        },
+        {
+          "url": "srt://127.0.0.1:8890?streamid=read:live",
+          "width": 1280,
+          "height": 720,
+          "different": 8,
+          "frames": 8,
+          "audio": []
+        },
+        {
+          "url": "http://127.0.0.1:8889/live/",
+          "width": 1280,
+          "height": 720,
+          "time": 1.940354,
+          "frames": 49,
+          "incoming": [
+            {
+              "kind": "video",
+              "bytes": 821460
+            }
+          ],
+          "decodedAudio": 0
+        },
+        {
+          "url": "http://127.0.0.1:8888/live/",
+          "width": 1280,
+          "height": 720,
+          "time": 1.9409,
+          "frames": 54,
+          "incoming": [],
+          "decodedAudio": 0
+        }
+      ]
+    },
+    {
+      "title": "暂停预览仍继续推流且跨越 12 秒循环边界",
+      "result": true
+    },
+    {
+      "title": "在线切换至 480p、嵌套流名和 RTSP 8554，TCP 与 UDP 均连续解码",
+      "result": [
+        {
+          "url": "rtsp://127.0.0.1:8554/lab/cam_01",
+          "width": 854,
+          "height": 480,
+          "different": 8,
+          "frames": 8,
+          "audio": []
+        },
+        {
+          "url": "rtsp://127.0.0.1:8554/lab/cam_01",
+          "width": 854,
+          "height": 480,
+          "different": 8,
+          "frames": 8,
+          "audio": []
+        }
+      ]
+    },
+    {
+      "title": "仅 HLS，自定义 360p / 700 kbps / 15 fps，原 RTSP 端口关闭",
+      "result": {
+        "url": "http://127.0.0.1:8888/lab/cam_01/index.m3u8",
+        "width": 640,
+        "height": 360,
+        "different": 8,
+        "frames": 8,
+        "audio": []
+      }
+    },
+    {
+      "title": "中文路径 HEVC + AAC 转 H.264，五协议并发，浏览器收到音频",
+      "result": [
+        {
+          "url": "rtsp://127.0.0.1:554/live",
+          "width": 960,
+          "height": 540,
+          "different": 8,
+          "frames": 8,
+          "audio": [
+            "aac",
+            "opus"
+          ]
+        },
+        {
+          "url": "rtmp://127.0.0.1:1935/live",
+          "width": 960,
+          "height": 540,
+          "different": 8,
+          "frames": 8,
+          "audio": [
+            "aac"
+          ]
+        },
+        {
+          "url": "http://127.0.0.1:8888/live/index.m3u8",
+          "width": 960,
+          "height": 540,
+          "different": 8,
+          "frames": 8,
+          "audio": [
+            "aac",
+            "opus"
+          ]
+        },
+        {
+          "url": "srt://127.0.0.1:8890?streamid=read:live",
+          "width": 960,
+          "height": 540,
+          "different": 8,
+          "frames": 8,
+          "audio": [
+            "aac",
+            "opus"
+          ]
+        },
+        {
+          "url": "http://127.0.0.1:8889/live/",
+          "width": 960,
+          "height": 540,
+          "time": 1.948418,
+          "frames": 51,
+          "incoming": [
+            {
+              "kind": "audio",
+              "bytes": 36293
+            },
+            {
+              "kind": "video",
+              "bytes": 922914
+            }
+          ],
+          "decodedAudio": 0
+        },
+        {
+          "url": "http://127.0.0.1:8888/live/",
+          "width": 960,
+          "height": 540,
+          "time": 1.939316,
+          "frames": 51,
+          "incoming": [],
+          "decodedAudio": 34497
+        }
+      ]
+    },
+    {
+      "title": "仅 RTSP 时 H.265 直推和关闭音频",
+      "result": {
+        "url": "rtsp://127.0.0.1:554/live",
+        "width": 960,
+        "height": 540,
+        "different": 8,
+        "frames": 8,
+        "audio": []
+      }
+    },
+    {
+      "title": "旋转视频方向和实际尺寸",
+      "result": {
+        "url": "rtsp://127.0.0.1:554/live",
+        "width": 480,
+        "height": 720,
+        "different": 8,
+        "frames": 8,
+        "audio": []
+      }
+    },
+    {
+      "title": "AVI 自动转码与单次播完释放端口",
+      "result": true
+    },
+    {
+      "title": "正常关闭主窗口释放所有监听",
+      "result": true
+    },
+    {
+      "title": "重开恢复本机范围，异常退出时子进程随宿主关闭",
+      "result": true
+    }
+  ],
+  "extended": [
+    {
+      "title": "实测画质 1080p",
+      "detail": {
+        "url": "rtsp://127.0.0.1:554/live",
+        "width": 1920,
+        "height": 1080,
+        "different": 8,
+        "frames": 8,
+        "audio": []
+      }
+    },
+    {
+      "title": "实测画质 720p",
+      "detail": {
+        "url": "rtsp://127.0.0.1:554/live",
+        "width": 1280,
+        "height": 720,
+        "different": 8,
+        "frames": 8,
+        "audio": []
+      }
+    },
+    {
+      "title": "实测画质 480p",
+      "detail": {
+        "url": "rtsp://127.0.0.1:554/live",
+        "width": 854,
+        "height": 480,
+        "different": 8,
+        "frames": 8,
+        "audio": []
+      }
+    },
+    {
+      "title": "内置播放器连接 RTSP",
+      "detail": "[RTSP] [session b4b7814a] is reading from path 'live', with TCP, 1 track (H264)"
+    },
+    {
+      "title": "内置播放器连接 RTMP",
+      "detail": "[RTMP] [conn 127.0.0.1:51980] is reading from path 'live', 1 track (H264)"
+    },
+    {
+      "title": "内置播放器连接 SRT",
+      "detail": "[SRT] [conn 127.0.0.1:59013] is reading from path 'live', 1 track (H264)"
+    },
+    {
+      "title": "本机可选网卡、局域网地址生成与访问提示，未在局域网发布",
+      "detail": true
+    },
+    {
+      "title": "单独启用 RTMP",
+      "detail": {
+        "url": "rtmp://127.0.0.1:1935/lab/camera",
+        "width": 1280,
+        "height": 720,
+        "different": 8,
+        "frames": 8,
+        "audio": []
+      }
+    },
+    {
+      "title": "单独启用 SRT",
+      "detail": {
+        "url": "srt://127.0.0.1:8890?streamid=read:lab/camera",
+        "width": 1280,
+        "height": 720,
+        "different": 8,
+        "frames": 8,
+        "audio": []
+      }
+    },
+    {
+      "title": "单独启用 WebRTC 网页",
+      "detail": true
+    },
+    {
+      "title": "强制关闭后会移除本次临时配置",
+      "detail": true
+    }
+  ],
+  "switching": {
+    "rows": [
+      {
+        "enabled": [
+          "rtsp"
+        ],
+        "durationMs": 1016
+      },
+      {
+        "enabled": [
+          "rtmp"
+        ],
+        "durationMs": 984
+      },
+      {
+        "enabled": [
+          "hls"
+        ],
+        "durationMs": 977
+      },
+      {
+        "enabled": [
+          "webrtc"
+        ],
+        "durationMs": 978
+      },
+      {
+        "enabled": [
+          "srt"
+        ],
+        "durationMs": 973
+      },
+      {
+        "enabled": [
+          "rtsp",
+          "hls",
+          "srt"
+        ],
+        "durationMs": 980
+      },
+      {
+        "enabled": [
+          "rtmp",
+          "webrtc"
+        ],
+        "durationMs": 970
+      },
+      {
+        "enabled": [
+          "rtsp",
+          "rtmp",
+          "hls",
+          "webrtc",
+          "srt"
+        ],
+        "durationMs": 990
+      },
+      {
+        "enabled": [
+          "rtsp"
+        ],
+        "durationMs": 977
+      },
+      {
+        "enabled": [
+          "rtmp"
+        ],
+        "durationMs": 968
+      },
+      {
+        "enabled": [
+          "hls"
+        ],
+        "durationMs": 983
+      },
+      {
+        "enabled": [
+          "webrtc"
+        ],
+        "durationMs": 974
+      },
+      {
+        "enabled": [
+          "srt"
+        ],
+        "durationMs": 978
+      },
+      {
+        "enabled": [
+          "rtsp",
+          "hls",
+          "srt"
+        ],
+        "durationMs": 1019
+      },
+      {
+        "enabled": [
+          "rtmp",
+          "webrtc"
+        ],
+        "durationMs": 1003
+      },
+      {
+        "enabled": [
+          "rtsp",
+          "rtmp",
+          "hls",
+          "webrtc",
+          "srt"
+        ],
+        "durationMs": 976
+      }
+    ],
+    "output": {
+      "url": "rtsp://127.0.0.1:60766/live",
+      "width": 640,
+      "height": 360,
+      "fps": 15,
+      "different": 8,
+      "frames": 8,
+      "audio": []
+    }
+  },
+  "continuous": {
+    "seconds": 125,
+    "loops": 26,
+    "reads": [
+      {
+        "protocol": "rtsp",
+        "videoSamples": 249,
+        "audioFrames": 5836,
+        "errors": ""
+      },
+      {
+        "protocol": "rtmp",
+        "videoSamples": 249,
+        "audioFrames": 5836,
+        "errors": ""
+      },
+      {
+        "protocol": "hls",
+        "videoSamples": 250,
+        "audioFrames": 5835,
+        "errors": ""
+      },
+      {
+        "protocol": "srt",
+        "videoSamples": 249,
+        "audioFrames": 5836,
+        "errors": ""
+      }
+    ],
+    "checks": [
+      {
+        "timer": 0,
+        "frames": 137,
+        "position": 5.48,
+        "rtc": 0.573424,
+        "rtcFrames": 16
+      },
+      {
+        "timer": 5.044,
+        "frames": 264,
+        "position": 10.56,
+        "rtc": 5.58333,
+        "rtcFrames": 139
+      },
+      {
+        "timer": 10.054,
+        "frames": 392,
+        "position": 15.68,
+        "rtc": 10.594891,
+        "rtcFrames": 263
+      },
+      {
+        "timer": 15.068,
+        "frames": 505,
+        "position": 20.2,
+        "rtc": 15.608209,
+        "rtcFrames": 387
+      },
+      {
+        "timer": 20.081,
+        "frames": 632,
+        "position": 25.28,
+        "rtc": 20.620277,
+        "rtcFrames": 511
+      },
+      {
+        "timer": 25.1,
+        "frames": 759,
+        "position": 30.36,
+        "rtc": 25.639563,
+        "rtcFrames": 636
+      },
+      {
+        "timer": 30.12,
+        "frames": 887,
+        "position": 35.48,
+        "rtc": 30.65863,
+        "rtcFrames": 761
+      },
+      {
+        "timer": 35.131,
+        "frames": 1015,
+        "position": 40.6,
+        "rtc": 35.671386,
+        "rtcFrames": 887
+      },
+      {
+        "timer": 40.146,
+        "frames": 1142,
+        "position": 45.68,
+        "rtc": 40.684556,
+        "rtcFrames": 1012
+      },
+      {
+        "timer": 45.159,
+        "frames": 1269,
+        "position": 50.76,
+        "rtc": 45.70038,
+        "rtcFrames": 1137
+      },
+      {
+        "timer": 50.171,
+        "frames": 1384,
+        "position": 55.36,
+        "rtc": 50.710962,
+        "rtcFrames": 1263
+      },
+      {
+        "timer": 55.184,
+        "frames": 1511,
+        "position": 60.44,
+        "rtc": 55.722818,
+        "rtcFrames": 1388
+      },
+      {
+        "timer": 60.193,
+        "frames": 1638,
+        "position": 65.52,
+        "rtc": 60.731021,
+        "rtcFrames": 1513
+      },
+      {
+        "timer": 65.197,
+        "frames": 1765,
+        "position": 70.6,
+        "rtc": 65.737468,
+        "rtcFrames": 1638
+      },
+      {
+        "timer": 70.211,
+        "frames": 1892,
+        "position": 75.68,
+        "rtc": 70.752966,
+        "rtcFrames": 1764
+      },
+      {
+        "timer": 75.223,
+        "frames": 2020,
+        "position": 80.8,
+        "rtc": 75.764246,
+        "rtcFrames": 1889
+      },
+      {
+        "timer": 80.235,
+        "frames": 2139,
+        "position": 85.525333,
+        "rtc": 80.776,
+        "rtcFrames": 2014
+      },
+      {
+        "timer": 85.257,
+        "frames": 2265,
+        "position": 90.56,
+        "rtc": 85.79498,
+        "rtcFrames": 2140
+      },
+      {
+        "timer": 90.264,
+        "frames": 2391,
+        "position": 95.637333,
+        "rtc": 90.802735,
+        "rtcFrames": 2265
+      },
+      {
+        "timer": 95.279,
+        "frames": 2516,
+        "position": 100.64,
+        "rtc": 95.817391,
+        "rtcFrames": 2390
+      },
+      {
+        "timer": 100.286,
+        "frames": 2644,
+        "position": 105.76,
+        "rtc": 100.825544,
+        "rtcFrames": 2515
+      },
+      {
+        "timer": 105.296,
+        "frames": 2771,
+        "position": 110.84,
+        "rtc": 105.835744,
+        "rtcFrames": 2641
+      },
+      {
+        "timer": 110.315,
+        "frames": 2886,
+        "position": 115.44,
+        "rtc": 110.852953,
+        "rtcFrames": 2766
+      },
+      {
+        "timer": 115.33,
+        "frames": 3014,
+        "position": 120.56,
+        "rtc": 115.868663,
+        "rtcFrames": 2892
+      },
+      {
+        "timer": 120.335,
+        "frames": 3146,
+        "position": 125.802667,
+        "rtc": 120.873649,
+        "rtcFrames": 3020
+      },
+      {
+        "timer": 125.341,
+        "frames": 3272,
+        "position": 130.837333,
+        "rtc": 125.880659,
+        "rtcFrames": 3143
+      }
+    ]
+  },
+  "release": {
+    "files": 4,
+    "portable": 24,
+    "source": 3,
+    "installerContents": true,
+    "exes": [
+      "343d1f1fb64f2f0ca20ae3eb0ff76761b990d5fddd30538d53b744a6011ca177",
+      "10a9674c1e1024709e4a9c5c5ab83901ec78b00a64b4cc063dd31af634aabb69"
+    ],
+    "manual": true,
+    "portableSmoke": true,
+    "installerSmoke": true
+  },
+  "manual": {
+    "passed": true,
+    "checks": {
+      "directory": 10,
+      "offlineRuntime": true,
+      "palettes": 10,
+      "printColorsFollowSelection": true,
+      "mobileComponents": {
+        "320": {
+          "commands": 0,
+          "fields": 0,
+          "commandsFit": true,
+          "fieldsFit": true
+        },
+        "390": {
+          "commands": 0,
+          "fields": 0,
+          "commandsFit": true,
+          "fieldsFit": true
+        }
+      },
+      "viewports": [
+        [
+          1440,
+          1000
+        ],
+        [
+          1024,
+          768
+        ],
+        [
+          390,
+          844
+        ],
+        [
+          320,
+          640
+        ]
+      ],
+      "anchorNavigation": true,
+      "lastSectionActive": true,
+      "printButton": true,
+      "printExpansionAndRestore": true,
+      "documentTextPreserved": true,
+      "invalidPreferenceFallback": true,
+      "storageBlockedFallback": true,
+      "copiedCodeBlocks": 1,
+      "noJavaScriptFallback": true,
+      "browserErrors": 0
+    }
+  }
+}
