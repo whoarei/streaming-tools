@@ -50,7 +50,8 @@ export async function launch(profile) {
   }
   try {
     const since = Date.now()
-    while (Date.now() - since < 25000) {
+    const startupTimeout = process.env.GITHUB_ACTIONS === 'true' ? 45000 : 25000
+    while (Date.now() - since < startupTimeout) {
       if (proc.exitCode !== null) throw new Error('软件在启动期间退出 ' + proc.exitCode)
       try {
         browser ??= await chromium.connectOverCDP('http://127.0.0.1:' + port, { timeout: 1500 })
@@ -69,7 +70,9 @@ export async function launch(profile) {
     page.on('console', (e) => {
       if (e.type() === 'error') errors.push(e.text())
     })
-    page.setDefaultTimeout(9000)
+    // A cold hosted WebView can expose CDP before the app and media
+    // probe are ready. Allow startup time only for this initial screen.
+    page.setDefaultTimeout(startupTimeout)
     const shot = async (name) => {
       const options = { path: join(report, name + '.png'), animations: 'disabled', scale: 'css' }
       try {
@@ -85,6 +88,7 @@ export async function launch(profile) {
       await page.getByText('暮色湖畔 · 示例视频.mp4', { exact: true }).waitFor()
       await page.locator('[aria-label="RTSP 地址"]').waitFor()
       await page.waitForFunction(() => document.querySelector('[aria-label="RTSP 地址"]').value !== '')
+      page.setDefaultTimeout(9000)
     } catch (e) {
       await shot('failed-start')
       throw new Error(

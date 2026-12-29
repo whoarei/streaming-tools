@@ -53,3 +53,26 @@ npm run test:soak
 [0.1.0 → 0.1.1 的 Windows 测试记录](https://github.com/whoarei/streaming-tools/actions/runs/52461852254)覆盖 NSIS 与 ZIP。两种版本均从应用内检查最新版本、下载和验签，在推流期间阻止安装，停止后安装并重新打开新版。分别核对新版程序和资源文件，检查卸载登记或原便携目录，再启动新版播放全部协议。
 
 后续版本使用同一套 [GitHub 升级验证工作流](https://github.com/whoarei/streaming-tools/actions/workflows/upgrade.yml)，选择对应起始版本号。安装版测试只在临时 Windows 机器上运行。Tauri 更新签名与 Windows Authenticode 签名用途不同。此版本的 EXE 没有 Authenticode 签名。
+
+## 0.1.2 正式发布复核
+
+[Windows 构建与回归](https://github.com/whoarei/streaming-tools/actions/runs/52465625772)和[签名发布](https://github.com/whoarei/streaming-tools/actions/runs/52467574107)均已完成。发布后重新下载 8 个文件，核对文件摘要、应用更新签名、两个下载目标和签名内版本。安装包和便携包都通过真实的应用内升级和重启测试。
+
+| 升级路径 | 验证记录 |
+| --- | --- |
+| 0.1.1 → 0.1.2 | [检查更新、验签、安装、重启和播放](https://github.com/whoarei/streaming-tools/actions/runs/52467775762/attempts/2) |
+| 0.1.0 → 0.1.2 | [跳过中间版本直接升级](https://github.com/whoarei/streaming-tools/actions/runs/52467800386) |
+
+从 0.1.1 启动安装版的第一次自动化测试中，旧窗口还在首次加载就超过了 9 秒等待时间，未进入更新环节。用相同软件包在全新环境重试通过。后续测试在 GitHub 上为初始界面加载留出 45 秒，按钮操作仍以 9 秒为默认超时。
+
+### 4K 视频和连续播放
+
+用相同设置复测从 GitHub 下载的正式便携包。五协议、原画、音频、循环和监看全部打开，不额外运行接收端。采样 35 秒，去掉约 5 秒预热后，0.1.2 的处理进度为 0.986×，程序组平均 CPU 为 2.20%，工作集峰值之和为 1906 MiB。0.1.0 对照组分别为 0.602×、21.88% 和 1624 MiB。CPU 未计入 GPU，工作集可能重复统计共享内存。硬件和负载都会影响结果。
+
+本地打包版在五协议并发、同时三路 SRT 读取的情况下连续运行 420 秒，跨过 3 次文件循环。RTSP、RTMP、HLS、SRT 媒体帧率均为 59.94 fps，时间戳回跳 0 次。WebRTC 收到音视频，网络丢包为 0，无头浏览器记录 5 次停顿，最终显示也有丢帧。用短视频另跑 125 秒跨过 25 次循环，四路 FFmpeg 音视频解码没有报错。
+
+### 外部读取
+
+在 Windows 上用正式包发布自带的 1280 × 720 无声示例，从 WSL 2 的 Ubuntu 24.04 使用 GStreamer 1.24.2 读取。仅本机模式不能从外部连接。指定网卡与所有网卡模式下，RTSP、RTMP、HLS、SRT 和 WebRTC / WHEP 五种客户端都实际解出 16 个不同画面。该结果覆盖独立虚拟网段，没有验证另一台实体机器或公网。
+
+使用 GStreamer 的 rtmp2src 时，单段路径可能无法自动拆成应用名和流名。对于默认的 /live，可分别设置 host、port、空的 application 和 stream=live。也可在推流台将流名称设为 lab/live，让客户端按两段路径解析。
