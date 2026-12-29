@@ -6,7 +6,7 @@ const app = await launch()
 try {
   await app.button('开始推流').click()
   await app.button('停止推流').waitFor({ timeout: 20000 })
-  await app.page.getByAltText('推流回读画面').waitFor()
+  await app.page.getByRole('img', { name: '推流回读画面' }).waitFor()
   const state = await app.ipc('status')
   assert.equal(state.active.enabled.length, 5)
   const results = await simultaneous(state, { width: 1280, height: 720, audio: false })

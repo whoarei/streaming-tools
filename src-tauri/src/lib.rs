@@ -112,13 +112,23 @@ async fn status(state: State<'_, Shared>) -> Reply<Status> {
 }
 
 #[tauri::command]
-async fn preview(state: State<'_, Shared>, seq: u64) -> Reply<tauri::ipc::Response> {
+async fn preview(state: State<'_, Shared>, id: String, seq: u64) -> Reply<tauri::ipc::Response> {
     // Empty when no new frame. Otherwise a u64 LE sequence followed by JPEG.
-    let packet = worker(state, move |c| {
-        Ok(c.preview(seq)?.map(|f| f.packet).unwrap_or_default())
+    let ctrl = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let reader = ctrl
+            .lock()
+            .map_err(|_| "媒体控制器不可用")?
+            .preview(&id)
+            .map_err(|e| e.to_string())?;
+        let packet = reader
+            .and_then(|r| r.next(seq))
+            .map(|f| f.packet)
+            .unwrap_or_default();
+        Ok(tauri::ipc::Response::new(packet))
     })
-    .await?;
-    Ok(tauri::ipc::Response::new(packet))
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

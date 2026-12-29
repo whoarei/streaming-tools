@@ -87,6 +87,7 @@ test('acceleration selection and the actual runtime encoder stay distinct', () =
   }
   assert.match(planInfo({ ...plan, engine: 'qsv' }), /59.94 fps.*QSV/)
   assert.match(planInfo({ ...plan, engine: 'vulkanNvenc' }), /NVENC/)
+  assert.match(planInfo({ ...plan, engine: 'stagedNvenc' }), /NVENC/)
 })
 test('bind address is reset but configuration changes are retained', () => {
   const s = config()

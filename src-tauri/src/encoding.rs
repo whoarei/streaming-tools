@@ -15,6 +15,7 @@ pub enum Engine {
     Qsv,
     Nvenc,
     VulkanNvenc,
+    StagedNvenc,
     Cpu,
 }
 
@@ -30,7 +31,8 @@ impl Engine {
             Self::Copy => "原码直推",
             Self::Qsv => "Intel QSV",
             Self::Nvenc => "NVIDIA NVENC",
-            Self::VulkanNvenc => "Vulkan + NVIDIA NVENC",
+            Self::VulkanNvenc => "Vulkan → CUDA → NVIDIA NVENC",
+            Self::StagedNvenc => "Vulkan + NVIDIA NVENC（兼容）",
             Self::Cpu => "CPU · x264",
         }
     }
@@ -46,15 +48,19 @@ impl Engine {
             media.pixels.as_str(),
             "yuv420p" | "yuv420p10le" | "yuvj420p" | "nv12" | "p010le"
         ) && !media.rotated;
-        let large = media.width as u64 * media.height as u64 >= 1920 * 1080;
+        let pixels = u64::from(media.width) * u64::from(media.height);
+        let large = pixels >= 1920 * 1080 || (pixels >= 1280 * 720 && media.fps >= 45.);
         if !supported || mode == Acceleration::Cpu || (mode == Acceleration::Auto && !large) {
             return vec![Cpu];
         }
         match (mode, media.hdr) {
             (Acceleration::Intel, _) => vec![Qsv, Cpu],
             (Acceleration::Nvidia, false) => vec![Nvenc, Cpu],
-            (Acceleration::Nvidia, true) => vec![VulkanNvenc, Nvenc, Cpu],
-            (Acceleration::Auto, true) => vec![Qsv, VulkanNvenc, Nvenc, Cpu],
+            (Acceleration::Nvidia, true) => vec![VulkanNvenc, StagedNvenc, Nvenc, Cpu],
+            (Acceleration::Auto, true) if pixels >= 3840 * 2160 && media.fps >= 45. => {
+                vec![VulkanNvenc, Qsv, StagedNvenc, Nvenc, Cpu]
+            }
+            (Acceleration::Auto, true) => vec![Qsv, VulkanNvenc, StagedNvenc, Nvenc, Cpu],
             (Acceleration::Auto, false) => vec![Nvenc, Qsv, Cpu],
             _ => vec![Cpu],
         }
@@ -90,10 +96,15 @@ impl Engine {
                     "2",
                 ]);
             }
-            Self::VulkanNvenc => {
+            Self::VulkanNvenc | Self::StagedNvenc => {
                 cmd.args([
                     "-init_hw_device",
-                    "vulkan=vk:NVIDIA",
+                    // CUDA interop requires one Vulkan image per plane.
+                    if self == Self::VulkanNvenc {
+                        "vulkan=vk:NVIDIA,disable_multiplane=1"
+                    } else {
+                        "vulkan=vk:NVIDIA"
+                    },
                     "-filter_hw_device",
                     "vk",
                     "-hwaccel",
@@ -119,7 +130,10 @@ impl Engine {
 
     pub fn output(self, cmd: &mut Command, p: &Plan, m: &Media) {
         let (w, h) = (p.width, p.height);
-        if matches!(self, Self::Qsv | Self::Nvenc | Self::VulkanNvenc) {
+        if matches!(
+            self,
+            Self::Qsv | Self::Nvenc | Self::VulkanNvenc | Self::StagedNvenc
+        ) {
             // A seek at the loop boundary can give the decoder a new hardware
             // frame pool. FFmpeg's implicit output scaler expects CPU planes
             // when it rebuilds the graph. Our explicit scaler fixes size and
@@ -161,10 +175,15 @@ impl Engine {
                     cmd.args(["-global_quality:v", "22"]);
                 }
             }
-            Self::Nvenc | Self::VulkanNvenc => {
-                let filter = if self == Self::VulkanNvenc {
+            Self::Nvenc | Self::VulkanNvenc | Self::StagedNvenc => {
+                let filter = if self != Self::Nvenc {
+                    let transfer = if self == Self::VulkanNvenc {
+                        "hwupload=derive_device=cuda,format=cuda"
+                    } else {
+                        "hwdownload,format=nv12"
+                    };
                     format!(
-                        "{fps}libplacebo=w={w}:h={h}:colorspace=bt709:color_primaries=bt709:color_trc=bt709:format=nv12:peak_detect=0:tonemapping=bt.2446a,hwdownload,format=nv12,setsar=1"
+                        "{fps}libplacebo=w={w}:h={h}:colorspace=bt709:color_primaries=bt709:color_trc=bt709:format=nv12:peak_detect=0:tonemapping=bt.2446a,{transfer},setsar=1"
                     )
                 } else {
                     format!("{fps}scale_cuda=w={w}:h={h}:format=nv12:passthrough=0,setsar=1")

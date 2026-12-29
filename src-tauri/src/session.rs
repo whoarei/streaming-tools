@@ -1,19 +1,41 @@
 use crate::{
     encoding::Engine,
     media::{Media, Plan},
-    monitor::{Frame, Logs, Monitor, PreviewMode, Progress, Shared, read_log, read_progress},
+    monitor::{FrameReader, Logs, Monitor, PreviewMode, Progress, Shared, read_log, read_progress},
     process::{Job, Managed, Tools, open},
     settings::{Protocol, Settings},
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    io::Write,
+    fs::File,
+    io::{self, Read, Seek, Write},
     process::Stdio,
     thread,
     time::{Duration, Instant},
 };
 use tempfile::NamedTempFile;
 use uuid::Uuid;
+
+// The OS pipe provides backpressure. No video is cached on disk or kept
+// in full in memory. Stopping the publisher closes its end of the pipe.
+fn repeat_transport_stream(mut file: File, mut writer: impl Write) -> io::Result<()> {
+    let mut buf = vec![0; 256 * 1024];
+    loop {
+        let mut written = false;
+        loop {
+            let count = file.read(&mut buf)?;
+            if count == 0 {
+                break;
+            }
+            writer.write_all(&buf[..count])?;
+            written = true;
+        }
+        if !written {
+            return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+        }
+        file.rewind()?;
+    }
+}
 
 pub struct Session {
     pub config: Settings,
@@ -85,6 +107,10 @@ impl Session {
         file.flush()?;
         let mut mtx = tools.tool("mediamtx")?;
         mtx.arg(file.path());
+        mtx.env_remove("STREAMDESK_FRAME_CLOCK");
+        if let Some(clock) = plan.frame_clock(media, &config) {
+            mtx.env("STREAMDESK_FRAME_CLOCK", clock);
+        }
         let mut server = Managed::spawn(&mut mtx, &job)?;
         let signals = Shared::default();
         read_log(
@@ -140,6 +166,23 @@ impl Session {
         let url = format!("rtsp://publisher:{password}@{suffix}");
         let mut cmd = plan.publisher(tools, media, &config, &url)?;
         let mut publisher = Managed::spawn(&mut cmd, &job)?;
+        if media.repeat_ts(&config) {
+            let source = File::open(&media.path).context("无法打开循环视频")?;
+            let writer = publisher.0.stdin.take().context("视频管道未启动")?;
+            let stream_logs = logs.clone();
+            thread::Builder::new()
+                .name("ts-reader".into())
+                .spawn(move || {
+                    if let Err(err) = repeat_transport_stream(source, writer)
+                        && !matches!(
+                            err.kind(),
+                            io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+                        )
+                    {
+                        stream_logs.error(&format!("循环读取视频中断。{err}"));
+                    }
+                })?;
+        }
         *encoder_started = true;
         read_progress(
             publisher.0.stdout.take().context("无法读取编码进度")?,
@@ -260,7 +303,7 @@ impl Session {
         Ok(false)
     }
 
-    pub fn preview(&mut self, tools: &Tools, logs: &Logs, seq: u64) -> Result<Option<Frame>> {
+    pub fn preview(&mut self, tools: &Tools, logs: &Logs) -> Result<FrameReader> {
         if self.monitor.is_none() {
             let mode = self
                 .preview_modes
@@ -277,7 +320,7 @@ impl Session {
                 self.preview_hdr,
             )?);
         }
-        Ok(self.monitor.as_mut().and_then(|p| p.peek(seq)))
+        Ok(self.monitor.as_mut().expect("monitor initialized").reader())
     }
 
     pub fn player(&mut self, tools: &Tools, protocol: Protocol) -> Result<()> {

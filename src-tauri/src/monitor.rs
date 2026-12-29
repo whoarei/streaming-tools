@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::{
     collections::VecDeque,
     io::{BufRead, BufReader, Read},
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -167,9 +167,48 @@ pub struct Frame {
     pub packet: Vec<u8>,
 }
 
+/// A single consumer waits for new content without holding the controller
+/// lock. A backgrounded WebView can never build up a backlog of JPEGs.
+#[derive(Clone, Default)]
+pub struct FrameReader(Arc<FrameSlot>);
+
+#[derive(Default)]
+struct FrameSlot {
+    state: Mutex<Frame>,
+    changed: Condvar,
+}
+
+impl FrameReader {
+    pub fn next(&self, seq: u64) -> Option<Frame> {
+        let FrameSlot { state, changed } = &*self.0;
+        let frame = state.lock().unwrap_or_else(|e| e.into_inner());
+        let (frame, _) = changed
+            .wait_timeout_while(frame, Duration::from_millis(120), |f| {
+                f.seq == 0 || f.seq == seq
+            })
+            .unwrap_or_else(|e| e.into_inner());
+        (frame.seq != 0 && frame.seq != seq).then(|| frame.clone())
+    }
+
+    fn has_frame(&self) -> bool {
+        self.0.state.lock().unwrap_or_else(|e| e.into_inner()).seq != 0
+    }
+
+    fn publish(&self, bytes: &[u8]) {
+        let FrameSlot { state, changed } = &*self.0;
+        let mut frame = state.lock().unwrap_or_else(|e| e.into_inner());
+        frame.seq += 1;
+        let seq = frame.seq;
+        frame.packet.clear();
+        frame.packet.extend_from_slice(&seq.to_le_bytes());
+        frame.packet.extend_from_slice(bytes);
+        changed.notify_one();
+    }
+}
+
 pub struct Monitor {
     pub child: Managed,
-    latest: Arc<Mutex<Frame>>,
+    latest: FrameReader,
     seen: Instant,
     started: Instant,
 }
@@ -190,32 +229,39 @@ impl PreviewMode {
         }
         match (plan.engine, selection) {
             (_, Acceleration::Cpu) | (Engine::Cpu, _) => vec![Self::Keyframes],
-            (Engine::Nvenc | Engine::VulkanNvenc, _) | (_, Acceleration::Nvidia) => {
+            (Engine::Nvenc | Engine::VulkanNvenc | Engine::StagedNvenc, _)
+            | (_, Acceleration::Nvidia) => {
                 vec![Self::Nvidia, Self::Intel, Self::Keyframes]
             }
             _ => vec![Self::Intel, Self::Nvidia, Self::Keyframes],
         }
     }
 
-    fn filter(self, w: u32, h: u32, hdr: bool) -> String {
+    fn filter(self, w: u32, h: u32, hdr: bool, fps: f64) -> String {
         let ratio = (768.0 / f64::from(w)).min(432.0 / f64::from(h)).min(1.);
         let even = |v: u32| ((f64::from(v) * ratio * 0.5).round() as u32).max(1) * 2;
         let (w, h) = (even(w), even(h));
-        match self {
+        // Avoid duplicate frames on low-rate input. Run at the original
+        // cadence up to 60 Hz. Keyframes have irregular timestamps.
+        let cap = if fps > 60. && self != Self::Keyframes {
+            "fps=60,"
+        } else {
+            ""
+        };
+        let scale = match self {
             Self::Intel => format!(
-                "fps=6,vpp_qsv=w={w}:h={h}:format=nv12:async_depth=1:tonemap={},hwdownload,format=nv12",
+                "vpp_qsv=w={w}:h={h}:format=nv12:async_depth=1:tonemap={},hwdownload,format=nv12",
                 u8::from(hdr)
             ),
             Self::Nvidia => {
-                format!("fps=6,scale_cuda={w}:{h}:format=nv12:passthrough=0,hwdownload,format=nv12")
+                format!("scale_cuda={w}:{h}:format=nv12:passthrough=0,hwdownload,format=nv12")
             }
             Self::Keyframes => format!("scale={w}:{h}:flags=fast_bilinear"),
-            Self::Software => concat!(
-                "fps=6,scale=768:432:force_original_aspect_ratio=decrease:",
-                "force_divisible_by=2:reset_sar=1"
-            )
-            .into(),
-        }
+            Self::Software => format!(
+                "scale={w}:{h}:flags=fast_bilinear:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1"
+            ),
+        };
+        format!("{cap}{scale}")
     }
 }
 
@@ -281,7 +327,7 @@ impl Monitor {
             "-filter_threads",
             "2",
             "-vf",
-            &mode.filter(plan.width, plan.height, hdr),
+            &mode.filter(plan.width, plan.height, hdr, plan.fps),
             "-fps_mode",
             "passthrough",
             "-threads",
@@ -298,7 +344,7 @@ impl Monitor {
         let pipe = child.0.stdout.take().context("无法读取预览画面")?;
         let err = child.0.stderr.take().context("无法读取预览日志")?;
         read_log(err, logs.clone(), Shared::default(), "预览", "");
-        let latest = Arc::new(Mutex::new(Frame::default()));
+        let latest = FrameReader::default();
         let buffer = latest.clone();
         thread::spawn(move || {
             let mut reader = BufReader::new(pipe);
@@ -309,12 +355,7 @@ impl Monitor {
                 }
                 if bytes.ends_with(&[0xff, 0xd9]) {
                     if bytes.starts_with(&[0xff, 0xd8]) {
-                        let mut last = buffer.lock().unwrap_or_else(|e| e.into_inner());
-                        last.seq += 1;
-                        let seq = last.seq;
-                        last.packet.clear();
-                        last.packet.extend_from_slice(&seq.to_le_bytes());
-                        last.packet.extend_from_slice(&bytes);
+                        buffer.publish(&bytes);
                     }
                     bytes.clear();
                 }
@@ -327,16 +368,14 @@ impl Monitor {
             started: Instant::now(),
         })
     }
-    pub fn peek(&mut self, seq: u64) -> Option<Frame> {
+    pub fn reader(&mut self) -> FrameReader {
         self.seen = Instant::now();
-        let frame = self.latest.lock().unwrap_or_else(|e| e.into_inner());
-        (frame.seq != 0 && frame.seq != seq).then(|| frame.clone())
+        self.latest.clone()
     }
     pub fn idle(&self) -> bool {
         self.seen.elapsed() > Duration::from_secs(3)
     }
     pub fn stalled_at_startup(&self) -> bool {
-        self.started.elapsed() > Duration::from_secs(8)
-            && self.latest.lock().unwrap_or_else(|e| e.into_inner()).seq == 0
+        self.started.elapsed() > Duration::from_secs(8) && !self.latest.has_frame()
     }
 }

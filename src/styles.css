@@ -338,6 +338,7 @@ h2 svg {
   border-radius: 10px;
   isolation: isolate;
 }
+.preview > canvas,
 .preview > img {
   position: absolute;
   width: 100%;

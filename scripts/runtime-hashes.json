@@ -7,10 +7,10 @@
   "bin/ffmpeg.exe": "d5f4542faa85e6d7dc301a49e461b34c2dc189897b553c5bcd0c26a4bb54db5e",
   "bin/ffplay.exe": "4661541fa850d8e01fdc7cd357e7c6549ef67aa2fc951c47d8057bdbcbde41b0",
   "bin/ffprobe.exe": "65c36401c1d478d362edd07375a52b330328555413b23673d23d7c241fafa042",
-  "bin/mediamtx.exe": "c21669106306d39abe66cf27a610e8874f3086145d6abb2cce925ed91364274d",
+  "bin/mediamtx.exe": "9d16b4cdc6e794972ac43fd98f15f1d9af97d3605530e3ce347937218d234ba7",
   "bin/swresample-6.dll": "e2b84ded405c1c04a33d4281db5d43cf62cba69fbef813bded49e36d5e06a960",
   "bin/swscale-9.dll": "37a511668c356357a1bf3a003100bdf37b8c4302fa55da4bfabbe09be2c4ae6a",
   "licenses/FFmpeg-GPL-3.0.txt": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
   "licenses/MediaMTX-MIT.txt": "ecae73b0a23185a35a1222edc0aae5245bb9739420bad0125b0c42e935301a80",
-  "licenses/MediaMTX-dependencies.txt": "0e139d3dc78f6dee98201fa3d3bdaab54910fedf2b5189d2f103684224ff29fd"
+  "licenses/MediaMTX-dependencies.txt": "38fa53dd67bfbd716f6ce541c86008b6877e5dd2cf998573b8d98f636f839c0d"
 }

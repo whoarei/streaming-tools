@@ -1,6 +1,6 @@
 {
   "name": "streamdesk",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "type": "module",
   "scripts": {
@@ -16,6 +16,8 @@
     "test:desktop": "node tests/desktop.mjs && node tests/extended.mjs",
     "test:switching": "node tests/switching.mjs",
     "test:perf": "node tests/performance.mjs",
+    "test:motion": "node tests/motion.mjs",
+    "test:transport": "node tests/transport-loop.mjs",
     "test:external": "node tests/external.mjs",
     "test:soak": "node tests/soak.mjs",
     "test:srt": "node tests/srt.mjs",

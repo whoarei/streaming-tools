@@ -33,7 +33,13 @@ fn acceleration_keeps_the_original_stream_if_compatible() {
     let engines = Engine::candidates(&m, &plan, Acceleration::Auto);
     assert_eq!(
         engines,
-        vec![Engine::Qsv, Engine::VulkanNvenc, Engine::Nvenc, Engine::Cpu]
+        vec![
+            Engine::VulkanNvenc,
+            Engine::Qsv,
+            Engine::StagedNvenc,
+            Engine::Nvenc,
+            Engine::Cpu
+        ]
     );
     assert_eq!(
         Engine::candidates(&m, &plan, Acceleration::Cpu),
@@ -65,6 +71,31 @@ fn acceleration_keeps_the_original_stream_if_compatible() {
 }
 
 #[test]
+fn dispatch_clock_respects_decode_order_and_eof() {
+    let mut c = controller();
+    let mut m = c.select(None).unwrap();
+    let mut s = Settings {
+        enabled: vec![Rtsp],
+        ..Settings::default()
+    };
+    m.fps = 60000. / 1001.;
+    m.b_frames = true;
+    m.matched_rates = true;
+    let direct = Plan::new(&m, &s);
+    assert_eq!(direct.frame_clock(&m, &s).as_deref(), Some("16683333ns"));
+    m.matched_rates = false;
+    assert!(direct.frame_clock(&m, &s).is_none());
+    s.enabled.push(Webrtc);
+    let transcode = Plan::new(&m, &s);
+    assert_eq!(transcode.frame_clock(&m, &s).as_deref(), Some("pts"));
+    s.looped = false;
+    assert!(transcode.frame_clock(&m, &s).is_none());
+    s.looped = true;
+    m.fps = 2.;
+    assert!(Plan::new(&m, &s).frame_clock(&m, &s).is_none());
+}
+
+#[test]
 fn ffmpeg_quality_options_do_not_leak_into_opus() {
     let mut c = controller();
     let mut m = c.select(None).unwrap();
@@ -87,6 +118,20 @@ fn ffmpeg_quality_options_do_not_leak_into_opus() {
     assert!(a.windows(2).any(|pair| pair == ["-c:a:1", "libopus"]));
     p.engine = Engine::Nvenc;
     assert!(args(&p).iter().any(|v| v.contains("scale_cuda")));
+    p.engine = Engine::VulkanNvenc;
+    let fast = args(&p);
+    assert!(fast.iter().any(|v| v.contains("disable_multiplane=1")));
+    assert!(
+        fast.iter()
+            .any(|v| v.contains("hwupload=derive_device=cuda"))
+    );
+    assert!(fast.iter().all(|v| !v.contains("hwdownload")));
+    p.engine = Engine::StagedNvenc;
+    assert!(
+        args(&p)
+            .iter()
+            .any(|v| v.contains("hwdownload,format=nv12"))
+    );
     p.engine = Engine::Cpu;
     p.width = 640;
     p.height = 360;
@@ -362,7 +407,7 @@ fn real_stream_preview_conflict_restart_and_cleanup() {
     let mut frame = None;
     for _ in 0..48 {
         c.tick();
-        frame = c.preview(0).unwrap();
+        frame = c.preview(&original).unwrap().and_then(|r| r.next(0));
         if frame.is_some() {
             break;
         }
@@ -379,6 +424,7 @@ fn real_stream_preview_conflict_restart_and_cleanup() {
     assert!(frame.packet.ends_with(&[0xff, 0xd9]));
     s.quality = Quality::P480;
     c.start(s.clone()).unwrap();
+    assert!(c.preview(&original).unwrap().is_none());
     assert_ne!(c.status().id, Some(original));
     assert_eq!(c.status().plan.unwrap().height, 480);
     assert!(

@@ -22,6 +22,7 @@ const engineNames = {
   qsv: 'QSV',
   nvenc: 'NVENC',
   vulkanNvenc: 'NVENC',
+  stagedNvenc: 'NVENC',
   cpu: 'x264',
 }
 

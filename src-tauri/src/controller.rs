@@ -1,6 +1,6 @@
 use crate::{
     media::{Media, Plan},
-    monitor::{Frame, Logs, Progress},
+    monitor::{FrameReader, Logs, Progress},
     process::Tools,
     session::Session,
     settings::{Conflict, Endpoint, Protocol, Settings},
@@ -170,11 +170,12 @@ impl Controller {
         }
     }
 
-    pub fn preview(&mut self, seq: u64) -> Result<Option<Frame>> {
-        if let Some(session) = self.session.as_mut() {
-            return session.preview(&self.tools, &self.logs, seq);
-        }
-        Ok(None)
+    pub fn preview(&mut self, id: &str) -> Result<Option<FrameReader>> {
+        self.session
+            .as_mut()
+            .filter(|session| session.id == id)
+            .map(|session| session.preview(&self.tools, &self.logs))
+            .transpose()
     }
 
     pub fn player(&mut self, protocol: Protocol) -> Result<()> {

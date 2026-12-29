@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { useState } from 'react'
+import { useLivePreview } from './livePreview'
 import {
   AudioLines,
   Cable,
@@ -62,71 +62,41 @@ function Preview({
   busy: string
   choose: () => void
 }) {
-  const [url, setUrl] = useState('')
   const [paused, pause] = useState(false)
-  const [error, setError] = useState('')
   const [large, expand] = useState(false)
-  // Drop the previous WebView resource as soon as its replacement commits.
-  // Data URLs would otherwise keep many distinct decoded frames in the cache.
-  useEffect(
-    () => () => {
-      if (url) URL.revokeObjectURL(url)
-    },
-    [url],
-  )
-  useEffect(() => {
-    setUrl('')
-    setError('')
-    pause(false)
-  }, [status.id, media])
-  useEffect(() => {
-    if (!status.id || paused) return
-    let seq = 0,
-      active = true
-    const began = Date.now()
-    let timer: ReturnType<typeof setTimeout>
-    const read = async () => {
-      try {
-        if (document.visibilityState === 'visible') {
-          const frame = await invoke<ArrayBuffer>('preview', { seq })
-          if (!active) return
-          if (frame.byteLength > 8) {
-            seq = Number(new DataView(frame).getBigUint64(0, true))
-            const blob = new Blob([new Uint8Array(frame, 8)], { type: 'image/jpeg' })
-            setUrl(URL.createObjectURL(blob))
-            setError('')
-          } else if (!seq && Date.now() - began > 10000) setError('等待关键帧，可用右侧地址单独播放')
-        }
-        if (active) timer = setTimeout(read, 155)
-      } catch {
-        if (active) setError('预览暂时不可用，可用右侧地址播放')
-      }
-    }
-    void read()
-    return () => {
-      active = false
-      clearTimeout(timer)
-    }
-  }, [status.id, paused])
   const live = !!status.active
-  const source = url || media?.thumbnail
+  const { ready, screen, full, error } = useLivePreview(status.id, paused, status.plan?.fps ?? 0, large)
+  const source = ready || media?.thumbnail
   const time = media?.duration ? clock(media.duration) : ''
   const current = clock(
     media?.duration && status.active?.looped
       ? status.progress.position % media.duration
       : status.progress.position,
   )
-  const visual = source ? (
-    <img alt={live && url ? '推流回读画面' : '视频缩略图'} src={source} draggable={false} />
-  ) : (
-    <div className="no-frame">
-      {media ? <ImageOff /> : <FileVideo2 />}
-      {media ? '暂无缩略图' : '拖入或选择视频文件'}
-    </div>
+  const visual = (expanded = false) => (
+    <>
+      {live && (
+        <canvas
+          ref={expanded ? full : screen}
+          hidden={!ready}
+          role="img"
+          aria-label={ready ? '推流回读画面' : '等待画面'}
+        />
+      )}
+      {!ready &&
+        (media?.thumbnail ? (
+          <img alt="视频缩略图" src={media.thumbnail} draggable={false} />
+        ) : (
+          <div className="no-frame">
+            {media ? <ImageOff /> : <FileVideo2 />}
+            {media ? '暂无缩略图' : '拖入或选择视频文件'}
+          </div>
+        ))}
+    </>
   )
   return (
     <div className={`preview ${live ? 'live' : ''}`}>
-      {visual}
+      {visual()}
       {!live && !busy && (
         <button className="pick-on-frame" onClick={choose} aria-label="从预览区选择视频">
           <span>
@@ -138,7 +108,7 @@ function Preview({
       {live && (
         <div className="live-chip">
           <i />
-          {paused ? '预览已暂停' : url ? '实时预览' : '等待画面'}
+          {paused ? '预览已暂停' : ready ? '实时预览' : '等待画面'}
         </div>
       )}
       <div className="frame-tools">
@@ -184,9 +154,9 @@ function Preview({
           close={() => expand(false)}
           className="large-dialog"
         >
-          {visual}
+          {visual(true)}
           <p className="helper">
-            {media?.name}　{live ? '静音抽帧预览，完整音视频请使用各协议的播放按钮。' : ''}
+            {media?.name}　{live ? '静音回读。需要声音时，请使用各协议的播放按钮。' : ''}
           </p>
         </Modal>
       )}
@@ -239,7 +209,13 @@ export function SourcePanel({
           选择视频
         </button>
       </div>
-      <Preview media={media} status={status} busy={busy} choose={choose} />
+      <Preview
+        key={status.id ?? media?.path}
+        media={media}
+        status={status}
+        busy={busy}
+        choose={choose}
+      />
       <div className="file-info">
         <FileVideo2 />
         <div className="clip">
@@ -264,7 +240,9 @@ export function SettingsPanel({
   customize: () => void
 }) {
   const audio = !!media?.audio
-  const mapped = media?.hdr && (plan?.engine === 'qsv' || plan?.engine === 'vulkanNvenc')
+  const mapped =
+    media?.hdr &&
+    (plan?.engine === 'qsv' || plan?.engine === 'vulkanNvenc' || plan?.engine === 'stagedNvenc')
   return (
     <section className="panel config-panel" aria-label="推流设置">
       <div className="panel-head">

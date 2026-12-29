@@ -145,7 +145,8 @@ try {
     if (wait > 0) await delay(wait)
     const current = await ipc('status')
     if (current.id !== id) throw Error('Stream unexpectedly stopped')
-    if (!draw && (await page.getByAltText('推流回读画面').isVisible())) draw = Date.now() - before
+    if (!draw && (await page.getByRole('img', { name: '推流回读画面' }).isVisible()))
+      draw = Date.now() - before
     data.push({ t: Date.now(), ...current.progress })
     if (n % 10 === 0) console.log(label, n, 's', current.progress)
   }

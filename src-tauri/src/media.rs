@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     time::{Duration, SystemTime},
 };
 
@@ -36,6 +36,10 @@ pub struct Media {
     pub profile: String,
     #[serde(skip)]
     pub b_frames: bool,
+    #[serde(skip)]
+    pub matched_rates: bool,
+    #[serde(skip)]
+    pub transport_stream: bool,
     #[serde(skip)]
     pub pixels: String,
     #[serde(skip)]
@@ -76,7 +80,7 @@ impl Media {
                 concat!(
                     "stream=codec_type,codec_name,profile,width,height,pix_fmt,has_b_frames,",
                     "avg_frame_rate,r_frame_rate,sample_aspect_ratio,color_transfer:",
-                    "stream_disposition=attached_pic:stream_side_data=rotation:format=duration"
+                    "stream_disposition=attached_pic:stream_side_data=rotation:format=duration,format_name"
                 ),
                 "-of",
                 "json",
@@ -110,10 +114,10 @@ impl Media {
             std::mem::swap(&mut width, &mut height);
             sar = 1. / sar;
         }
-        let fps = ratio(&video["avg_frame_rate"])
-            .or_else(|| ratio(&video["r_frame_rate"]))
-            .filter(|v| *v <= 1000.)
-            .unwrap_or(0.);
+        let avg = ratio(&video["avg_frame_rate"]);
+        let nominal = ratio(&video["r_frame_rate"]);
+        let matched_rates = avg.zip(nominal).is_some_and(|(a, b)| (a - b).abs() < 0.001);
+        let fps = avg.or(nominal).filter(|v| *v <= 1000.).unwrap_or(0.);
         let duration = info["format"]["duration"]
             .as_str()
             .and_then(|x| x.parse::<f64>().ok())
@@ -145,12 +149,22 @@ impl Media {
             pixels: video["pix_fmt"].as_str().unwrap_or("").into(),
             profile: video["profile"].as_str().unwrap_or("").into(),
             b_frames: video["has_b_frames"].as_u64().unwrap_or(1) > 0,
+            matched_rates,
+            transport_stream: info["format"]["format_name"] == "mpegts",
             sar,
             rotated: rotation != 0,
             thumbnail: thumbnail(tools, path, duration).ok(),
             modified: md.modified().ok(),
             bytes: md.len(),
         })
+    }
+
+    // FFmpeg loops by seeking to the first *presentation* time. With
+    // reordered TS video this can skip the first keyframe (earlier DTS).
+    // Rewind bytes instead, only for actual transport streams. Use the
+    // normal seek path for short clips without a reliable time discontinuity.
+    pub fn repeat_ts(&self, s: &Settings) -> bool {
+        s.looped && self.transport_stream && self.b_frames && self.duration >= 4.
     }
 
     // At high TS bitrates the first AAC packets can be past FFmpeg's 5 MB
@@ -231,6 +245,20 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// Preserve single-pass EOF. Decode in the original order when the source
+    /// has B frames, only using a fixed step when both rate estimates agree.
+    pub fn frame_clock(&self, media: &Media, settings: &Settings) -> Option<String> {
+        if !settings.looped || !(12.0..=1000.0).contains(&self.fps) {
+            return None;
+        }
+        if self.copy && media.b_frames {
+            return media
+                .matched_rates
+                .then(|| format!("{}ns", (1e9 / self.fps).round() as u64));
+        }
+        Some("pts".to_owned())
+    }
+
     pub fn new(m: &Media, s: &Settings) -> Self {
         let rtc = s.has(Webrtc);
         let hevc = m.video == "hevc" && !rtc && !s.has(Rtmp) && !s.has(Hls);
@@ -316,20 +344,45 @@ impl Plan {
             "-filter_threads",
             "3",
             "-re",
-            // Hardware initialization must not lead to seconds of sending
-            // faster than the capture clock and growing WebRTC playout delay.
-            "-readrate_catchup",
-            "1",
         ]);
-        if s.looped {
-            cmd.args(["-stream_loop", "-1"]);
+        if self.frame_clock(media, s).is_some() {
+            // Decode ahead of the service clock, including after a loop seek.
+            // The service only releases a frame when its timestamp is due.
+            cmd.args([
+                "-readrate_initial_burst",
+                "0.65",
+                "-readrate_catchup",
+                "1.12",
+            ]);
+        } else {
+            cmd.args(["-readrate_catchup", "1"]);
         }
-        cmd.args(["-protocol_whitelist", "file"]);
+        let pipe = media.repeat_ts(s);
+        if pipe {
+            let reset = (media.duration / 2.).min(10.);
+            cmd.stdin(Stdio::piped()).args([
+                "-protocol_whitelist",
+                "pipe",
+                "-f",
+                "mpegts",
+                "-dts_delta_threshold",
+                &reset.to_string(),
+            ]);
+        } else {
+            if s.looped {
+                cmd.args(["-stream_loop", "-1"]);
+            }
+            cmd.args(["-protocol_whitelist", "file"]);
+        }
         Media::input_options(&mut cmd, &media.path);
         self.engine.input(&mut cmd, media);
-        cmd.arg("-i")
-            .arg(&media.path)
-            .args(["-map", "0:V:0", "-sn", "-dn"]);
+        cmd.arg("-i");
+        if pipe {
+            cmd.arg("pipe:0");
+        } else {
+            cmd.arg(&media.path);
+        }
+        cmd.args(["-map", "0:V:0", "-sn", "-dn"]);
         if self.copy {
             cmd.args(["-c:v", "copy"]);
         } else {

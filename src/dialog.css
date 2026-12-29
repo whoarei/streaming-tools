@@ -240,6 +240,7 @@ dialog::backdrop {
 .large-dialog {
   width: min(1100px, 90vw);
 }
+.large-dialog canvas,
 .large-dialog img {
   width: 100%;
   max-height: 66vh;

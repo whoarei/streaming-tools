@@ -85,7 +85,7 @@ jobs:
           key: windows-2022-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('src-tauri/Cargo.lock') }}
       - name: Install locked frontend dependencies
         run: npm ci --no-fund --no-audit
-      - name: Compile and verify the media server, test SRT queue and prepare resources
+      - name: Compile and verify the media server, test clock and SRT queue
         run: npm run resources
       - name: Build frontend
         run: npm run build
@@ -132,6 +132,12 @@ jobs:
       - name: Check simultaneous SRT readers across large keyframes
         if: github.event_name != 'pull_request'
         run: npm run test:srt
+      - name: Measure preview cadence, RTSP arrival intervals and WebRTC playback
+        if: github.event_name != 'pull_request'
+        run: npm run test:motion
+      - name: Verify every frame of a looping MPEG-TS source
+        if: github.event_name != 'pull_request'
+        run: npm run test:transport
       - name: Verify clean build
         run: git diff --exit-code
       - name: Stage release assets
@@ -151,6 +157,7 @@ jobs:
           name: test-diagnostics
           path: |
             artifacts/desktop/*.png
+            artifacts/desktop/motion.json
             artifacts/release-test/*/test-*/*.png
             artifacts/release-test/report.json
           if-no-files-found: ignore

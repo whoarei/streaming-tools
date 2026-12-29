@@ -127,7 +127,7 @@ try {
   }
   await button('开始推流').click()
   await button('停止推流').waitFor()
-  await page.getByAltText('推流回读画面').waitFor()
+  await page.getByRole('img', { name: '推流回读画面' }).waitFor()
   const log = (await ipc('read_logs')).findLast((l) =>
     l.message.startsWith('configuration loaded from '),
   )

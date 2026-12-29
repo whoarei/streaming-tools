@@ -165,7 +165,7 @@ try {
   record('非法流名、空协议、同端口与外部占用提示')
   const main = await started()
   assert.deepEqual(main.active, original)
-  await page.getByAltText('推流回读画面').waitFor()
+  await page.getByRole('img', { name: '推流回读画面' }).waitFor()
   const result = await simultaneous(main, { width: 1280, height: 720, audio: false })
   record('示例视频同时解码五个协议及两个网页', result)
   await shot('live')
@@ -286,7 +286,7 @@ const second = await launch(app.profile)
 try {
   await second.button('开始推流').click()
   await second.button('停止推流').waitFor()
-  await second.page.getByAltText('推流回读画面').waitFor()
+  await second.page.getByRole('img', { name: '推流回读画面' }).waitFor()
   assert.equal((await second.ipc('status')).active.bind, '127.0.0.1')
   second.proc.kill()
   await second.exited

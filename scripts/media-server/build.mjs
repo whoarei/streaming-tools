@@ -3,7 +3,7 @@ import { copyFile, readFile, readdir, writeFile, mkdir } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import { strict as assert } from 'node:assert'
 
-export const serverVersion = 'v1.23.0-streamdesk.1'
+export const serverVersion = 'v1.23.0-streamdesk.2'
 export const goVersion = 'go1.27.5'
 export const serverAssets = [
   {
@@ -54,6 +54,45 @@ async function applyQueueFix(root, vendor, digest) {
   await writeFile(conn, src.slice(0, begin) + replacement + src.slice(end))
   for (const file of ['streamdesk_queue.go', 'streamdesk_queue_test.go']) {
     await copyFile(join(root, 'scripts/media-server', file), join(pkg, file))
+  }
+}
+
+async function applyFileClock(root, cwd, digest) {
+  const pkg = join(cwd, 'internal/servers/rtsp')
+  const file = join(pkg, 'session.go')
+  assert.equal(
+    await digest(file),
+    'f0c8f89136c23125169d7486b90f9c1c10d60e62cf19639783a01b3106eded8d',
+    'Unexpected RTSP session source',
+  )
+  const src = await read(file)
+  const init = src.indexOf('\trtsp.ToStream(\n')
+  const end = src.indexOf('\n\n\ts.path = res.Path', init)
+  assert(init > 0 && end > init)
+  const patched = (
+    src.slice(0, init) +
+    '\tif !s.startFileClock(res.SubStream) {\n' +
+    src
+      .slice(init, end)
+      .split('\n')
+      .map((line) => '\t' + line)
+      .join('\n') +
+    '\n\t}' +
+    src.slice(end)
+  )
+    .replace('type session struct {', 'type session struct {\n\tfileClock *fileClock')
+    .replace(
+      'func (s *session) onClose(err error) {',
+      'func (s *session) onClose(err error) {\n\ts.stopFileClock()',
+    )
+    .replace(
+      '\tcase gortsplib.ServerSessionStateRecord:\n\t\ts.path.RemovePublisher(',
+      '\tcase gortsplib.ServerSessionStateRecord:\n\t\ts.stopFileClock()\n\t\ts.path.RemovePublisher(',
+    )
+  assert.equal(patched.split('s.stopFileClock()').length, 3)
+  await writeFile(file, patched)
+  for (const f of ['streamdesk_clock.go', 'streamdesk_clock_test.go']) {
+    await copyFile(join(root, 'scripts/media-server', f), join(pkg, f))
   }
 }
 
@@ -125,8 +164,17 @@ export async function buildServer({ root, work, bin, lic, archive, digest }) {
   assert.deepEqual([await digest(mod), await digest(sum)], original, 'Upstream Go locks changed')
   const vendor = join(cwd, 'vendor')
   await applyQueueFix(root, vendor, digest)
+  await applyFileClock(root, cwd, digest)
   await notices(vendor, goRoot, ui, lic)
   run('go', ['test', '-mod=vendor', '-count=1', 'github.com/datarhei/gosrt'])
+  run('go', [
+    'test',
+    '-mod=vendor',
+    '-count=1',
+    '-run',
+    '^TestStreamDeskClock',
+    './internal/servers/rtsp',
+  ])
   const dest = join(bin, 'mediamtx.exe')
   run('go', [
     'build',
